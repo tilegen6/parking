@@ -2,7 +2,9 @@
 
 from functools import lru_cache
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy import URL
 
 
 class Settings(BaseSettings):
@@ -20,6 +22,8 @@ class Settings(BaseSettings):
     app_env: str = "local"
     debug: bool = True
     log_level: str = "INFO"
+    # Часовой пояс объекта: границы «сегодня» и фильтры по датам
+    app_timezone: str = "Asia/Almaty"
 
     # --- PostgreSQL ---
     postgres_user: str = "parking_user"
@@ -41,7 +45,7 @@ class Settings(BaseSettings):
     minio_root_user: str = "minio_admin"
     # Секрет: без значения по умолчанию — обязателен
     minio_root_password: str
-    minio_bucket: str = "parking-photos"
+    minio_bucket: str = "parking-plates"
     minio_secure: bool = False
     # Публичный адрес, по которому фронтенд скачивает фото (если отличается от endpoint)
     minio_public_url: str = "http://localhost:9000"
@@ -62,13 +66,23 @@ class Settings(BaseSettings):
     session_stale_after_hours: int = 24
 
     # --- Auth / JWT ---
-    # Секрет подписи JWT. В проде — задать через env; дефолт только для dev/CI.
-    jwt_secret_key: str = "dev-insecure-change-me"
+    # Секрет подписи JWT. Без значения по умолчанию: известный ключ = любой может
+    # выпустить себе токен администратора.
+    jwt_secret_key: str
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 720  # 12 часов
     # Стартовый администратор — создаётся при пустой таблице пользователей.
+    # Вне APP_ENV=local слабый пароль не принимается (см. ensure_default_admin).
     default_admin_username: str = "admin"
     default_admin_password: str = "admin"
+
+    # --- Приём событий ---
+    # Общий секрет камер, CV и backend: заголовок X-Ingest-Token либо пароль
+    # Basic Auth. Пусто = события принимаются только от вошедшего оператора.
+    ingest_token: str = ""
+    # Сети своих reverse-proxy (CIDR через запятую). X-Forwarded-For читаем только
+    # от них; пусто = заголовку не верим вообще.
+    trusted_proxies: str = ""
 
     # --- CORS ---
     cors_origins: str = "http://localhost:5173,http://localhost:3000"
@@ -111,21 +125,36 @@ class Settings(BaseSettings):
     # Внутри docker-сети — по имени сервиса; локально — http://localhost:8090
     cv_service_url: str = "http://cv:8090"
 
+    @field_validator("jwt_secret_key")
+    @classmethod
+    def _strong_jwt_secret(cls, value: str) -> str:
+        if len(value) < 32:
+            raise ValueError(
+                "JWT_SECRET_KEY: нужно не меньше 32 символов "
+                "(сгенерировать: openssl rand -hex 32)"
+            )
+        return value
+
+    def _db_url(self, driver: str) -> str:
+        """URL БД. Собираем через URL.create: в пароле могут быть @ : / %."""
+        return URL.create(
+            driver,
+            username=self.postgres_user,
+            password=self.postgres_password,
+            host=self.postgres_host,
+            port=self.postgres_port,
+            database=self.postgres_db,
+        ).render_as_string(hide_password=False)
+
     @property
     def database_url(self) -> str:
         """Async-строка подключения для SQLAlchemy / asyncpg."""
-        return (
-            f"postgresql+asyncpg://{self.postgres_user}:{self.postgres_password}"
-            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
-        )
+        return self._db_url("postgresql+asyncpg")
 
     @property
     def database_url_sync(self) -> str:
         """Sync-строка подключения для Alembic-миграций."""
-        return (
-            f"postgresql://{self.postgres_user}:{self.postgres_password}"
-            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
-        )
+        return self._db_url("postgresql")
 
     @property
     def redis_url(self) -> str:

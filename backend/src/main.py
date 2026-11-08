@@ -4,7 +4,7 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
@@ -79,14 +79,15 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
 
 
 @app.get("/health", tags=["system"])
-async def health() -> dict[str, object]:
-    """Health check для DevOps / Nginx / Docker."""
+async def health(response: Response) -> dict[str, object]:
+    """Health check для DevOps / Nginx / Docker. Без базы — 503."""
     db_ok = True
     try:
         async with engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
     except Exception:  # noqa: BLE001
         db_ok = False
+        response.status_code = 503
     return {"status": "ok" if db_ok else "degraded", "database": db_ok}
 
 

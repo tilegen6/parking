@@ -34,6 +34,11 @@ class AutoPayResult:
     error_code: str | None = None
     error_message: str | None = None
 
+    @property
+    def is_uncertain(self) -> bool:
+        """Запрос ушёл, но итог неизвестен — деньги могли списаться."""
+        return not self.is_success and self.error_code in ("TIMEOUT", "SYSTEM_ERROR")
+
 
 def _request_date() -> str:
     """Время запроса для Kaspi (ISO-8601, UTC)."""
@@ -80,9 +85,21 @@ class KaspiAutoPayClient:
                 response = await client.post(path, json=payload)
                 response.raise_for_status()
                 body = response.json()
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            logger.warning("Kaspi autopay недоступен %s: %s", path, exc)
+            return AutoPayResult(False, request_id, error_code="CONNECT_ERROR")
         except httpx.TimeoutException:
             logger.warning("Kaspi autopay таймаут: %s", path)
             return AutoPayResult(False, request_id, error_code="TIMEOUT")
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            logger.warning("Kaspi autopay HTTP %s: %s", code, path)
+            # 4xx — запрос отвергнут; 5xx — неизвестно, успели ли списать
+            return AutoPayResult(
+                False,
+                request_id,
+                error_code=f"HTTP_{code}" if code < 500 else "SYSTEM_ERROR",
+            )
         except httpx.HTTPError as exc:
             logger.warning("Kaspi autopay ошибка запроса %s: %s", path, exc)
             return AutoPayResult(False, request_id, error_code="SYSTEM_ERROR")
@@ -90,6 +107,8 @@ class KaspiAutoPayClient:
             logger.warning("Kaspi autopay: невалидный JSON в ответе %s", path)
             return AutoPayResult(False, request_id, error_code="SYSTEM_ERROR")
 
+        if not isinstance(body, dict):
+            return AutoPayResult(False, request_id, error_code="SYSTEM_ERROR")
         return self._parse(body, request_id)
 
     @staticmethod

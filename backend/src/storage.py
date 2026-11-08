@@ -4,8 +4,9 @@ import io
 import json
 import logging
 
+import urllib3
 from minio import Minio
-from minio.error import S3Error
+from minio.error import MinioException, S3Error
 
 from src.config import settings
 
@@ -44,6 +45,12 @@ class PhotoStorage:
                 access_key=settings.minio_root_user,
                 secret_key=settings.minio_root_password,
                 secure=settings.minio_secure,
+                # Короткий таймаут: недоступное хранилище не должно держать приём
+                # события (по умолчанию — минуты повторов).
+                http_client=urllib3.PoolManager(
+                    timeout=urllib3.Timeout(connect=2.0, read=10.0),
+                    retries=urllib3.Retry(total=1, backoff_factor=0.2),
+                ),
             )
         return self._client
 
@@ -78,7 +85,8 @@ class PhotoStorage:
                 f"{settings.minio_public_url.rstrip('/')}/"
                 f"{settings.minio_bucket}/{object_name}"
             )
-        except S3Error as exc:
+        # Хранилище лежит (MaxRetryError/OSError) — теряем фото, но не событие
+        except (MinioException, urllib3.exceptions.HTTPError, OSError) as exc:
             logger.error("Ошибка загрузки фото '%s' в MinIO: %s", object_name, exc)
             return None
 

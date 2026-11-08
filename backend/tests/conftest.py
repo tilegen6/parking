@@ -11,6 +11,8 @@ os.environ.setdefault("POSTGRES_PASSWORD", "test")
 os.environ.setdefault("MINIO_ROOT_PASSWORD", "test")
 os.environ.setdefault("JWT_SECRET_KEY", "test-only-jwt-signing-key-at-least-32-bytes")
 
+os.environ.setdefault("INGEST_TOKEN", "test-only-ingest-token")
+
 import pytest_asyncio
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
@@ -66,8 +68,19 @@ async def operator_headers(db):
 
 
 @pytest_asyncio.fixture
+async def admin_headers(db):
+    user = User(username="test-admin", role=UserRole.ADMIN, password_hash="unused")
+    db.add(user)
+    await db.commit()
+    return {"Authorization": "Bearer " + auth_module.create_access_token(user)}
+
+
+@pytest_asyncio.fixture
 async def client(sessionmaker_):
-    """HTTP-клиент к минимальному приложению (роутеры сессий и распознавания)."""
+    """HTTP-клиент к минимальному приложению (роутеры сессий и распознавания).
+
+    Без пользователя, но с токеном приёма событий — как камера/CV.
+    """
     app = FastAPI()
     app.include_router(session_module.router)
     app.include_router(recognition_module.router)
@@ -88,5 +101,9 @@ async def client(sessionmaker_):
 
     app.dependency_overrides[get_session] = _override_get_session
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as c:
+    async with AsyncClient(
+        transport=transport,
+        base_url="http://test",
+        headers={"X-Ingest-Token": os.environ["INGEST_TOKEN"]},
+    ) as c:
         yield c

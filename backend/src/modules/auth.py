@@ -13,12 +13,13 @@ from typing import Annotated
 
 import bcrypt
 import jwt
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import settings
+from src.core.security import has_ingest_token
 from src.database import get_session
 from src.models import AuditLog, User, UserRole
 from src.schemas import LoginRequest, TokenResponse, UserOut
@@ -118,6 +119,19 @@ def require_role(*roles: str) -> Callable[..., Awaitable[User]]:
     return _dep
 
 
+async def require_ingest_source(
+    request: Request,
+    creds: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+    session: SessionDep,
+) -> None:
+    """Приём событий: камера/CV с общим токеном либо вошедший оператор."""
+    if has_ingest_token(request):
+        return
+    user = await get_current_user(creds, session)
+    if user.role not in (UserRole.ADMIN, UserRole.OPERATOR):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Недостаточно прав")
+
+
 async def record_audit(
     session: AsyncSession,
     user: User | None,
@@ -145,10 +159,17 @@ async def ensure_default_admin(session: AsyncSession) -> None:
     count = (await session.execute(select(func.count()).select_from(User))).scalar_one()
     if count:
         return
+    password = settings.default_admin_password
+    if settings.app_env != "local" and (password == "admin" or len(password) < 8):
+        logger.error(
+            "Стартовый администратор НЕ создан: задайте DEFAULT_ADMIN_PASSWORD "
+            "(от 8 символов, не «admin») и перезапустите backend"
+        )
+        return
     session.add(
         User(
             username=settings.default_admin_username,
-            password_hash=hash_password(settings.default_admin_password),
+            password_hash=hash_password(password),
             full_name="Администратор",
             role=UserRole.ADMIN,
             is_active=True,

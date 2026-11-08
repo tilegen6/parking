@@ -15,7 +15,8 @@ from src.database import Base
 config = context.config
 
 # Строка подключения берётся из настроек приложения (.env), а не из alembic.ini
-config.set_main_option("sqlalchemy.url", settings.database_url)
+# («%» экранируем: ConfigParser трактует его как подстановку)
+config.set_main_option("sqlalchemy.url", settings.database_url.replace("%", "%%"))
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Annotated
 from urllib.parse import quote
@@ -14,15 +15,33 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import settings
+from src.core.timeutil import today_start
 from src.database import get_session
-from src.models import Camera, CameraStatus, RecognitionEvent
+from src.models import Camera, CameraStatus, RecognitionEvent, User, UserRole
+from src.modules.auth import record_audit, require_role
 from src.schemas import CameraCheckResult, CameraCreate, CameraOut, CameraUpdate
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/v1", tags=["cameras"])
+router = APIRouter(
+    prefix="/api/v1",
+    tags=["cameras"],
+    dependencies=[Depends(require_role(*UserRole.ALL))],
+)
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
+AdminDep = Annotated[User, Depends(require_role(UserRole.ADMIN))]
+_operator_only = [Depends(require_role(UserRole.OPERATOR))]
+
+_MASK = "•••"
+# user:пароль@ в URL. До ПОСЛЕДНЕЙ @: в пароле могут быть / и @ без экранирования
+_URL_PASSWORD = re.compile(r"^([a-z][a-z0-9+.-]*://[^:@/]*):.*@", re.IGNORECASE)
+
+
+def mask_url(url: str | None) -> str | None:
+    """Спрятать пароль внутри URL потока."""
+    return _URL_PASSWORD.sub(rf"\1:{_MASK}@", url) if url else url
+
 
 # Субпоток Hikvision: 101 — основной (8 MP, тяжёлый), 102 — субпоток. По сети
 # (тем более через VPN) распознавать дешевле со второго.
@@ -38,12 +57,12 @@ def build_stream_url(camera: Camera, *, mask_password: bool = False) -> str | No
     экранирования ffmpeg разберёт URL неправильно.
     """
     if camera.stream_url:
-        return camera.stream_url
+        return mask_url(camera.stream_url) if mask_password else camera.stream_url
     if not camera.ip_address:
         return None
     auth = ""
     if camera.username:
-        secret = "•••" if mask_password else quote(camera.password or "", safe="")
+        secret = _MASK if mask_password else quote(camera.password or "", safe="")
         auth = (
             f"{quote(camera.username, safe='')}:{secret}@"
             if camera.password
@@ -59,6 +78,7 @@ def camera_out(camera: Camera) -> CameraOut:
     """Карточка камеры наружу: без пароля, но с понятным адресом потока."""
     out = CameraOut.model_validate(camera)
     out.has_password = bool(camera.password)
+    out.stream_url = mask_url(camera.stream_url)
     out.stream_url_display = build_stream_url(camera, mask_password=True)
     return out
 
@@ -71,11 +91,14 @@ async def list_cameras(session: SessionDep) -> list[CameraOut]:
 
 
 @router.post("/cameras", response_model=CameraOut, status_code=201)
-async def create_camera(payload: CameraCreate, session: SessionDep) -> CameraOut:
+async def create_camera(
+    payload: CameraCreate, session: SessionDep, user: AdminDep
+) -> CameraOut:
     """Зарегистрировать новую камеру в системе."""
     camera = Camera(**payload.model_dump())
     session.add(camera)
     await session.flush()
+    await _audit(session, user, "camera.create", camera)
     await session.refresh(camera)
     return camera_out(camera)
 
@@ -88,7 +111,7 @@ async def get_camera(camera_id: int, session: SessionDep) -> CameraOut:
 
 @router.put("/cameras/{camera_id}", response_model=CameraOut)
 async def update_camera(
-    camera_id: int, payload: CameraUpdate, session: SessionDep
+    camera_id: int, payload: CameraUpdate, session: SessionDep, user: AdminDep
 ) -> CameraOut:
     """Обновить камеру (в т.ч. привязать к шлагбауму — gate_id)."""
     camera = await _get_or_404(session, camera_id)
@@ -97,18 +120,38 @@ async def update_camera(
         # и присылает пустое поле, затирать этим сохранённый пароль нельзя.
         if field == "password" and not value:
             continue
+        # Форма возвращает URL таким, каким получила, — с замаскированным паролем
+        if field == "stream_url" and value and _MASK in value:
+            if value == mask_url(camera.stream_url):
+                continue
+            raise HTTPException(400, "Введите пароль в URL потока заново")
         setattr(camera, field, value)
+    await _audit(session, user, "camera.update", camera)
     await session.flush()
     await session.refresh(camera)
     return camera_out(camera)
 
 
 @router.delete("/cameras/{camera_id}", status_code=204)
-async def delete_camera(camera_id: int, session: SessionDep) -> None:
-    """Удалить камеру. События камеры удаляются каскадом (cascade у relationship)."""
+async def delete_camera(camera_id: int, session: SessionDep, user: AdminDep) -> None:
+    """Удалить камеру. Журнал её событий остаётся (camera_id → NULL)."""
     camera = await _get_or_404(session, camera_id)
+    await _audit(session, user, "camera.delete", camera)
     await session.delete(camera)
     await session.flush()
+
+
+async def _audit(
+    session: AsyncSession, user: User, action: str, camera: Camera
+) -> None:
+    await record_audit(
+        session,
+        user,
+        action,
+        entity="camera",
+        entity_id=camera.id,
+        detail=camera.name,
+    )
 
 
 async def _get_or_404(session: AsyncSession, camera_id: int) -> Camera:
@@ -121,7 +164,11 @@ async def _get_or_404(session: AsyncSession, camera_id: int) -> Camera:
 # --- Проверка связи и живой поток ------------------------------------------ #
 
 
-@router.post("/cameras/{camera_id}/check", response_model=CameraCheckResult)
+@router.post(
+    "/cameras/{camera_id}/check",
+    response_model=CameraCheckResult,
+    dependencies=_operator_only,
+)
 async def check_camera(camera_id: int, session: SessionDep) -> CameraCheckResult:
     """Достучаться до камеры по TCP и записать статус online/offline.
 
@@ -179,7 +226,7 @@ async def _tcp_probe(host: str, port: int, timeout: float = 4.0) -> tuple[bool, 
         return False, f"соединение не установлено: {exc.strerror or exc}"
 
 
-@router.post("/cameras/{camera_id}/stream/start")
+@router.post("/cameras/{camera_id}/stream/start", dependencies=_operator_only)
 async def start_camera_stream(
     camera_id: int, session: SessionDep, version: str | None = None
 ) -> dict[str, object]:
@@ -217,7 +264,7 @@ async def start_camera_stream(
     return result
 
 
-@router.post("/cameras/{camera_id}/stream/stop")
+@router.post("/cameras/{camera_id}/stream/stop", dependencies=_operator_only)
 async def stop_camera_stream(camera_id: int, session: SessionDep) -> dict[str, object]:
     """Остановить распознавание потока этой камеры."""
     camera = await _get_or_404(session, camera_id)
@@ -228,7 +275,11 @@ async def _cv_post(path: str, body: dict[str, object]) -> dict[str, object]:
     """POST в CV-сервис с понятной ошибкой, если он не поднят."""
     try:
         async with httpx.AsyncClient(timeout=10.0) as http:
-            response = await http.post(f"{settings.cv_service_url}{path}", json=body)
+            response = await http.post(
+                f"{settings.cv_service_url}{path}",
+                json=body,
+                headers={"X-Ingest-Token": settings.ingest_token},
+            )
     except httpx.HTTPError as exc:
         logger.warning("CV-сервис недоступен (%s): %s", path, exc)
         raise HTTPException(
@@ -236,6 +287,11 @@ async def _cv_post(path: str, body: dict[str, object]) -> dict[str, object]:
             detail=f"CV-сервис недоступен ({settings.cv_service_url}). "
             "Поднят ли профиль cv?",
         ) from exc
+    if response.status_code in (401, 403):
+        # Не пробрасываем как есть: фронт принял бы 401 за конец своей сессии
+        raise HTTPException(
+            status_code=502, detail="CV-сервис отклонил токен — сверьте INGEST_TOKEN"
+        )
     if response.status_code >= 400:
         raise HTTPException(status_code=response.status_code, detail=response.text)
     data: dict[str, object] = response.json()
@@ -243,7 +299,11 @@ async def _cv_post(path: str, body: dict[str, object]) -> dict[str, object]:
 
 
 # --- Dashboard / статистика ---
-dashboard_router = APIRouter(prefix="/api/v1", tags=["dashboard"])
+dashboard_router = APIRouter(
+    prefix="/api/v1",
+    tags=["dashboard"],
+    dependencies=[Depends(require_role(*UserRole.ALL))],
+)
 
 
 @dashboard_router.get("/dashboard/stats")
@@ -251,14 +311,11 @@ async def dashboard_stats(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> dict[str, object]:
     """Сводка для главной страницы админки."""
-    now = datetime.now(timezone.utc)
-    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-
     events_today = (
         await session.execute(
             select(func.count())
             .select_from(RecognitionEvent)
-            .where(RecognitionEvent.event_time >= today_start)
+            .where(RecognitionEvent.event_time >= today_start())
         )
     ).scalar_one()
 

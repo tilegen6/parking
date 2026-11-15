@@ -1,7 +1,16 @@
 """Камеры: карточка с доступом к потоку, сборка RTSP-URL, проверка связи."""
 
+import pytest_asyncio
+
 from src.models import Camera, CameraStatus
 from src.modules.camera import build_stream_url
+
+
+@pytest_asyncio.fixture
+async def client(client, admin_headers):
+    """Управление устройствами — только для вошедшего администратора."""
+    client.headers.update(admin_headers)
+    return client
 
 
 def _payload(**over: object) -> dict[str, object]:

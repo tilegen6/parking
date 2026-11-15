@@ -103,6 +103,7 @@ class EventFlag:
     DUPLICATE = "duplicate"  # ТС-2: повторное событие того же номера
     UNKNOWN_DIRECTION = "unknown_direction"  # ТС-7: направление не определено
     POSSIBLE_MISREAD = "possible_misread"  # ТС-9: похож на активный номер (±1 символ)
+    TIME_MISMATCH = "time_mismatch"  # выезд раньше въезда — сбиты часы камеры
     ACCESS_DENIED_RED = "access_denied_red"  # красный список — не пустили
 
 
@@ -240,9 +241,8 @@ class Camera(Base):
         DateTime(timezone=True), server_default=func.now()
     )
 
-    events: Mapped[list["RecognitionEvent"]] = relationship(
-        back_populates="camera", cascade="all, delete-orphan"
-    )
+    # Без каскада: удаление камеры не стирает журнал проездов (camera_id → NULL)
+    events: Mapped[list["RecognitionEvent"]] = relationship(back_populates="camera")
 
 
 class RecognitionEvent(Base):
@@ -413,7 +413,7 @@ class Tariff(Base):
 class PaymentStatus:
     """Статусы платежа."""
 
-    PENDING = "pending"  # создан, ждём подтверждения от провайдера
+    PENDING = "pending"  # ждём подтверждения (или итог автосписания неизвестен)
     PAID = "paid"  # оплачено
     FAILED = "failed"  # отклонён / ошибка
 

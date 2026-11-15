@@ -11,7 +11,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.database import get_session
-from src.models import AccessType, ParkingSession, Tariff
+from src.models import AccessType, ParkingSession, Tariff, User, UserRole
+from src.modules.auth import record_audit, require_role
 from src.schemas import TariffCreate, TariffOut, TariffUpdate
 
 
@@ -114,9 +115,14 @@ async def get_active_tariff(session: AsyncSession) -> Tariff | None:
 # HTTP API — CRUD тарифов (задачи Backend: GET/POST/PUT/DELETE /tariffs)
 # --------------------------------------------------------------------------- #
 
-router = APIRouter(prefix="/api/v1", tags=["tariffs"])
+router = APIRouter(
+    prefix="/api/v1",
+    tags=["tariffs"],
+    dependencies=[Depends(require_role(*UserRole.ALL))],
+)
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
+AdminDep = Annotated[User, Depends(require_role(UserRole.ADMIN))]
 
 
 @router.get("/tariffs", response_model=list[TariffOut])
@@ -139,8 +145,26 @@ async def _deactivate_other_tariffs(session: AsyncSession, keep_id: int | None) 
         other.is_active = False
 
 
+async def _audit(
+    session: AsyncSession, user: User, action: str, tariff: Tariff
+) -> None:
+    """Тариф = деньги: кто и на какую цену поменял."""
+    await record_audit(
+        session,
+        user,
+        action,
+        entity="tariff",
+        entity_id=tariff.id,
+        detail=f"{tariff.name}: {tariff.price_per_hour}/ч, "
+        f"беспл. {tariff.free_minutes} мин, сутки {tariff.daily_cap}, "
+        f"активен={tariff.is_active}",
+    )
+
+
 @router.post("/tariffs", response_model=TariffOut, status_code=201)
-async def create_tariff(payload: TariffCreate, session: SessionDep) -> TariffOut:
+async def create_tariff(
+    payload: TariffCreate, session: SessionDep, user: AdminDep
+) -> TariffOut:
     """Создать тариф. Если он активный — остальные деактивируются."""
     # Снимаем флаг с прочих ДО вставки: иначе на миг активных двое и уникальный
     # индекс отвергнет INSERT.
@@ -150,6 +174,7 @@ async def create_tariff(payload: TariffCreate, session: SessionDep) -> TariffOut
     tariff = Tariff(**payload.model_dump())
     session.add(tariff)
     await session.flush()
+    await _audit(session, user, "tariff.create", tariff)
     await session.refresh(tariff)
     return TariffOut.model_validate(tariff)
 
@@ -165,7 +190,7 @@ async def get_tariff(tariff_id: int, session: SessionDep) -> TariffOut:
 
 @router.put("/tariffs/{tariff_id}", response_model=TariffOut)
 async def update_tariff(
-    tariff_id: int, payload: TariffUpdate, session: SessionDep
+    tariff_id: int, payload: TariffUpdate, session: SessionDep, user: AdminDep
 ) -> TariffOut:
     """Обновить тариф (частично — только переданные поля)."""
     tariff = await session.get(Tariff, tariff_id)
@@ -179,15 +204,17 @@ async def update_tariff(
         await session.flush()
     for field, value in data.items():
         setattr(tariff, field, value)
+    await _audit(session, user, "tariff.update", tariff)
     await session.flush()
     await session.refresh(tariff)
     return TariffOut.model_validate(tariff)
 
 
 @router.delete("/tariffs/{tariff_id}", status_code=204)
-async def delete_tariff(tariff_id: int, session: SessionDep) -> None:
+async def delete_tariff(tariff_id: int, session: SessionDep, user: AdminDep) -> None:
     """Удалить тариф."""
     tariff = await session.get(Tariff, tariff_id)
     if tariff is None:
         raise HTTPException(status_code=404, detail="Тариф не найден")
+    await _audit(session, user, "tariff.delete", tariff)
     await session.delete(tariff)

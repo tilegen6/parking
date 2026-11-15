@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import re
+from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -32,7 +33,7 @@ ManagerDep = Annotated[User, Depends(require_role(UserRole.LIST_MANAGER))]
 AuthedDep = Annotated[User, Depends(get_current_user)]
 
 _NON_ALNUM = re.compile(r"[^A-Z0-9]")
-# Красный важнее зелёного важнее жёлтого при конфликте на одном уровне
+# Зелёный важнее жёлтого на одном уровне; красный — безусловный запрет
 _PRIORITY = {AccessListType.RED: 3, AccessListType.GREEN: 2, AccessListType.YELLOW: 1}
 
 # Казахстанские номера набираются кириллицей, но на знаке — буквы, визуально
@@ -76,8 +77,8 @@ async def resolve_access(
     """Эффективная запись списка для номера на шлагбауме.
 
     Учитываются записи данного шлагбаума и глобальные (gate_id IS NULL).
-    Приоритет: запись на конкретный шлагбаум > глобальная; при равенстве —
-    красный > зелёный > жёлтый.
+    Красная запись — безусловный запрет: местная зелёная её не отменяет. Дальше
+    запись на конкретный шлагбаум > глобальная; при равенстве зелёный > жёлтый.
     """
     norm = normalize_plate(plate)
     if not norm:
@@ -91,9 +92,12 @@ async def resolve_access(
     if not rows:
         return None
 
-    def _key(e: AccessEntry) -> tuple[int, int]:
-        specific = 1 if e.gate_id is not None else 0
-        return (specific, _PRIORITY.get(e.list_type, 0))
+    def _key(e: AccessEntry) -> tuple[bool, bool, int]:
+        return (
+            e.list_type == AccessListType.RED,
+            e.gate_id is not None,
+            _PRIORITY.get(e.list_type, 0),
+        )
 
     return max(rows, key=_key)
 
@@ -108,6 +112,13 @@ async def record_alert(
 ) -> None:
     """Создать оповещение ответственному (напр. по красному списку)."""
     session.add(Alert(kind=kind, plate=plate, gate_id=gate_id, message=message))
+
+
+def _plate_or_400(raw: str) -> str:
+    plate = normalize_plate(raw)
+    if not plate:
+        raise HTTPException(400, "В номере нет ни букв, ни цифр")
+    return plate
 
 
 # --- CRUD списков (list_manager / admin) ---
@@ -137,7 +148,7 @@ async def create_entry(
     if payload.list_type not in AccessListType.ALL:
         raise HTTPException(400, f"list_type: {', '.join(AccessListType.ALL)}")
     entry = AccessEntry(
-        plate=normalize_plate(payload.plate),
+        plate=_plate_or_400(payload.plate),
         list_type=payload.list_type,
         gate_id=payload.gate_id,
         valid_until=payload.valid_until,
@@ -170,6 +181,24 @@ async def update_entry(
     data = payload.model_dump(exclude_unset=True)
     if "list_type" in data and data["list_type"] not in AccessListType.ALL:
         raise HTTPException(400, f"list_type: {', '.join(AccessListType.ALL)}")
+    if "plate" in data:
+        data["plate"] = _plate_or_400(data["plate"])
+    # Те же правила срока, что и при создании, но к ИТОГОВОЙ записи: иначе
+    # правкой типа можно получить жёлтый без срока.
+    if data.get("list_type", entry.list_type) == AccessListType.YELLOW and (
+        "list_type" in data or "valid_until" in data
+    ):
+        until = data.get("valid_until", entry.valid_until)
+        if until is None:
+            raise HTTPException(400, "для жёлтого нужен срок «бесплатно до»")
+        if until.tzinfo is None:
+            until = until.replace(tzinfo=timezone.utc)
+        stored = entry.valid_until
+        if stored is not None and stored.tzinfo is None:
+            stored = stored.replace(tzinfo=timezone.utc)
+        # Неизменённый истёкший срок не мешает править заметку
+        if until != stored and until <= datetime.now(timezone.utc):
+            raise HTTPException(400, "срок «бесплатно до» должен быть в будущем")
     for field, value in data.items():
         setattr(entry, field, value)
     await session.flush()

@@ -14,7 +14,7 @@ T0 = datetime(2026, 6, 13, 10, 0, 0, tzinfo=timezone.utc)
 
 
 @pytest_asyncio.fixture
-async def client(sessionmaker_):
+async def client(sessionmaker_, admin_headers):
     app = FastAPI()
     app.include_router(payment_module.router)
 
@@ -29,7 +29,9 @@ async def client(sessionmaker_):
 
     app.dependency_overrides[get_session] = _override_get_session
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as c:
+    async with AsyncClient(
+        transport=transport, base_url="http://test", headers=admin_headers
+    ) as c:
         yield c
 
 
@@ -70,7 +72,10 @@ async def test_webhook_pays_session(client, db):
     ).json()
     r = await client.post(
         "/api/v1/payments/webhook",
-        json={"provider_payment_id": created["provider_payment_id"]},
+        json={
+            "provider_payment_id": created["provider_payment_id"],
+            "status": "paid",
+        },
     )
     assert r.status_code == 200
     assert r.json()["status"] == "paid"

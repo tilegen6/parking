@@ -2,9 +2,18 @@
 
 from datetime import datetime, timedelta, timezone
 
+import pytest_asyncio
+
 from src.models import Camera, ParkingSession, SessionStatus
 
 NOW = datetime.now(timezone.utc)
+
+
+@pytest_asyncio.fixture
+async def client(client, admin_headers):
+    """Управление устройствами — только для вошедшего администратора."""
+    client.headers.update(admin_headers)
+    return client
 
 
 async def test_gate_crud(client):

@@ -1,9 +1,27 @@
 """Pydantic-схемы (валидация запросов и сериализация ответов)."""
 
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Any, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class PartialUpdate(BaseModel):
+    """Частичное обновление: null в обязательном поле = «не менять».
+
+    Без этого null доходит до NOT NULL-колонки (или до хеширования) → 500.
+    """
+
+    _not_null: ClassVar[frozenset[str]] = frozenset()
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_nulls(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        return {
+            k: v for k, v in data.items() if v is not None or k not in cls._not_null
+        }
 
 
 # --- Auth / Users ---
@@ -37,8 +55,10 @@ class UserCreate(BaseModel):
     is_active: bool = True
 
 
-class UserUpdate(BaseModel):
+class UserUpdate(PartialUpdate):
     """Частичное обновление; password задаётся только при смене."""
+
+    _not_null = frozenset({"password", "role", "is_active"})
 
     password: str | None = Field(None, min_length=4, max_length=128)
     full_name: str | None = Field(None, max_length=255)
@@ -84,7 +104,10 @@ class AccessEntryCreate(BaseModel):
         return self
 
 
-class AccessEntryUpdate(BaseModel):
+class AccessEntryUpdate(PartialUpdate):
+    _not_null = frozenset({"plate", "list_type", "is_active"})
+
+    plate: str | None = Field(None, min_length=1, max_length=32)
     list_type: str | None = None
     gate_id: int | None = None
     valid_until: datetime | None = None
@@ -127,7 +150,9 @@ class GateCreate(BaseModel):
     is_active: bool = True
 
 
-class GateUpdate(BaseModel):
+class GateUpdate(PartialUpdate):
+    _not_null = frozenset({"name", "level", "is_active"})
+
     name: str | None = Field(None, max_length=255)
     zone: str | None = Field(None, max_length=255)
     level: int | None = Field(None, ge=1)
@@ -168,8 +193,10 @@ class CameraCreate(CameraBase):
     rtsp_port: int = Field(554, ge=1, le=65535)
 
 
-class CameraUpdate(CameraBase):
+class CameraUpdate(CameraBase, PartialUpdate):
     """Частичное обновление камеры (в т.ч. привязка к шлагбауму)."""
+
+    _not_null = frozenset({"name", "status", "rtsp_port"})
 
     name: str | None = Field(None, max_length=255)
     status: str | None = None
@@ -237,6 +264,14 @@ class DirectionAssign(BaseModel):
     direction: str = Field(..., pattern="^(ENTRY|EXIT|entry|exit)$")
 
 
+class EventConfirm(BaseModel):
+    """Оператор сверил номер по фото: подтверждённый/исправленный номер."""
+
+    plate_number: str = Field(..., min_length=1, max_length=32)
+    # Обязательно, если камера не определила направление
+    direction: Literal["ENTRY", "EXIT"] | None = None
+
+
 class PaginatedEvents(BaseModel):
     """Постраничный ответ для таблицы событий на фронтенде."""
 
@@ -262,6 +297,8 @@ class ParkingSessionOut(BaseModel):
     parked_seconds: int | None = None
     price: float | None
     paid_amount: float = 0.0
+    # Вычисляемое: долг на сейчас по тарифу и спискам доступа (источник истины)
+    amount_due: float = 0.0
     # Старт сессии сдвигался на последнее событие серии дублей у шлагбаума
     entry_adjusted: bool = False
     # ТС-8: активная сессия старше порога — «зависла», нужен ручной разбор
@@ -293,19 +330,23 @@ class PaginatedSessions(BaseModel):
 class TariffCreate(BaseModel):
     name: str = Field(..., max_length=255)
     free_minutes: int = Field(0, ge=0)
-    price_per_hour: float = Field(..., ge=0)
-    daily_cap: float | None = Field(None, ge=0)
+    price_per_hour: float = Field(..., ge=0, allow_inf_nan=False)
+    daily_cap: float | None = Field(None, ge=0, allow_inf_nan=False)
     currency: str = Field("KZT", max_length=8)
     is_active: bool = True
 
 
-class TariffUpdate(BaseModel):
+class TariffUpdate(PartialUpdate):
     """Частичное обновление — все поля опциональны."""
+
+    _not_null = frozenset(
+        {"name", "free_minutes", "price_per_hour", "currency", "is_active"}
+    )
 
     name: str | None = Field(None, max_length=255)
     free_minutes: int | None = Field(None, ge=0)
-    price_per_hour: float | None = Field(None, ge=0)
-    daily_cap: float | None = Field(None, ge=0)
+    price_per_hour: float | None = Field(None, ge=0, allow_inf_nan=False)
+    daily_cap: float | None = Field(None, ge=0, allow_inf_nan=False)
     currency: str | None = Field(None, max_length=8)
     is_active: bool | None = None
 
@@ -330,10 +371,10 @@ class PaymentCreate(BaseModel):
 
 
 class PaymentWebhook(BaseModel):
-    """Уведомление об оплате (в MVP — от Студии; у реального провайдера — подпись)."""
+    """Подтверждение mock-оплаты оператором (реальный Kaspi — /api/kaspi/pay)."""
 
     provider_payment_id: str
-    status: str = "paid"
+    status: Literal["paid", "failed"]
 
 
 class PaymentOut(BaseModel):

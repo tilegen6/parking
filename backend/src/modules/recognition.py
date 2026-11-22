@@ -1,9 +1,10 @@
 """API распознавания: приём событий Hikvision + список событий для админки."""
 
+import asyncio
 import json
 import logging
 import uuid
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -11,12 +12,26 @@ from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src import hikvision
+from src.core.timeutil import day_start, next_day_start
 from src.database import get_session
-from src.models import Camera, CameraStatus, EventFlag, RecognitionEvent, User, UserRole
+from src.models import (
+    Camera,
+    CameraStatus,
+    Direction,
+    EventFlag,
+    RecognitionEvent,
+    User,
+    UserRole,
+)
 from src.modules import session as session_service
 from src.modules.access import normalize_plate
-from src.modules.auth import record_audit, require_role
-from src.schemas import DirectionAssign, PaginatedEvents, RecognitionEventOut
+from src.modules.auth import record_audit, require_ingest_source, require_role
+from src.schemas import (
+    DirectionAssign,
+    EventConfirm,
+    PaginatedEvents,
+    RecognitionEventOut,
+)
 from src.storage import storage
 
 logger = logging.getLogger(__name__)
@@ -98,7 +113,11 @@ async def _read_event(request: Request) -> hikvision.ParsedEvent:
     return hikvision.parse_xml(body)
 
 
-@router.post("/hikvision/anpr-event", status_code=201)
+@router.post(
+    "/hikvision/anpr-event",
+    status_code=201,
+    dependencies=[Depends(require_ingest_source)],
+)
 async def receive_anpr_event(
     request: Request,
     session: Annotated[AsyncSession, Depends(get_session)],
@@ -117,11 +136,12 @@ async def receive_anpr_event(
 
     # Загрузка фото в MinIO
     vehicle_url = plate_url = None
-    prefix = (event.plate_number or "unknown").replace(" ", "")
+    prefix = normalize_plate(event.plate_number) or "unknown"
     for kind, (data, ctype) in event.photos.items():
         ext = "jpg" if "jpeg" in ctype or "jpg" in ctype else ctype.split("/")[-1]
         object_name = f"{prefix}/{uuid.uuid4().hex}_{kind}.{ext}"
-        url = storage.upload(object_name, data, ctype)
+        # Клиент MinIO синхронный — в поток, чтобы не вешать весь backend
+        url = await asyncio.to_thread(storage.upload, object_name, data, ctype)
         if kind == "plate":
             plate_url = url
         else:
@@ -208,15 +228,9 @@ async def list_events(
         else:
             conditions.append(RecognitionEvent.flag == flag)
     if date_from:
-        conditions.append(
-            RecognitionEvent.event_time
-            >= datetime.combine(date_from, time.min, tzinfo=timezone.utc)
-        )
+        conditions.append(RecognitionEvent.event_time >= day_start(date_from))
     if date_to:
-        conditions.append(
-            RecognitionEvent.event_time
-            <= datetime.combine(date_to, time.max, tzinfo=timezone.utc)
-        )
+        conditions.append(RecognitionEvent.event_time < next_day_start(date_to))
 
     base = select(RecognitionEvent)
     for cond in conditions:
@@ -252,8 +266,6 @@ async def get_event(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> RecognitionEvent:
     """Одно событие распознавания по id."""
-    from fastapi import HTTPException
-
     event = await session.get(RecognitionEvent, event_id)
     if event is None:
         raise HTTPException(status_code=404, detail="Событие не найдено")
@@ -272,10 +284,6 @@ async def assign_event_direction(
     После назначения событие проходит обычную обработку сессий (создание/
     закрытие/шлагбаум) — как если бы направление пришло от камеры сразу.
     """
-    from fastapi import HTTPException
-
-    from src.models import Direction
-
     event = await session.get(RecognitionEvent, event_id)
     if event is None:
         raise HTTPException(status_code=404, detail="Событие не найдено")
@@ -299,6 +307,55 @@ async def assign_event_direction(
     return {
         "id": event.id,
         "direction": event.direction,
+        "session_action": result.action,
+        "session_id": result.session_id,
+    }
+
+
+@router.post("/recognition/events/{event_id}/confirm")
+async def confirm_event_plate(
+    event_id: int,
+    body: EventConfirm,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_role(UserRole.OPERATOR))],
+) -> dict[str, object]:
+    """Оператор сверил номер по фото: применить спорное событие к сессиям.
+
+    Для low_confidence и possible_misread: без этого машина с номером, похожим на
+    уже стоящий, так и осталась бы без сессии. Сырой номер камеры не меняем.
+    """
+    event = await session.get(RecognitionEvent, event_id, with_for_update=True)
+    if event is None:
+        raise HTTPException(status_code=404, detail="Событие не найдено")
+    if event.flag not in (EventFlag.LOW_CONFIDENCE, EventFlag.POSSIBLE_MISREAD):
+        raise HTTPException(
+            status_code=400, detail="Это событие не ждёт подтверждения номера"
+        )
+    plate = normalize_plate(body.plate_number)
+    if not plate:
+        raise HTTPException(status_code=400, detail="В номере нет ни букв, ни цифр")
+    if event.direction == Direction.UNKNOWN:
+        if body.direction is None:
+            raise HTTPException(status_code=400, detail="Укажите направление")
+        event.direction = body.direction
+
+    before = event.plate_number
+    event.plate_number = plate
+    event.flag = None
+    result = await session_service.handle_recognition_event(
+        session, event, confirmed=True
+    )
+    await record_audit(
+        session,
+        user,
+        "event.confirm",
+        entity="recognition_event",
+        entity_id=event.id,
+        detail=f"{before} → {plate} ({event.direction})",
+    )
+    return {
+        "id": event.id,
+        "plate_number": event.plate_number,
         "session_action": result.action,
         "session_id": result.session_id,
     }

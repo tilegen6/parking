@@ -17,8 +17,9 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -27,6 +28,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import settings
+from src.core.timeutil import day_start, next_day_start
 from src.database import get_session
 from src.integrations.kaspi_autopay import KaspiAutoPayClient
 from src.models import (
@@ -42,11 +44,13 @@ from src.models import (
     PaymentStatus,
     RecognitionEvent,
     SessionStatus,
+    Tariff,
     User,
     UserRole,
 )
 from src.modules.access import normalize_plate, record_alert, resolve_access
 from src.modules.auth import record_audit, require_role
+from src.modules.payment import due_amount
 from src.modules.tariff import get_active_tariff, price_for_session
 from src.schemas import PaginatedSessions, ParkingSessionOut
 
@@ -98,10 +102,18 @@ async def _resolve_gate_id(
 
 
 async def _find_active_at_gate(
-    session: AsyncSession, plate: str, gate_id: int | None
+    session: AsyncSession,
+    plate: str,
+    gate_id: int | None,
+    *,
+    lock: bool = False,
 ) -> ParkingSession | None:
-    """Активная сессия по номеру в пределах одного шлагбаума/зоны."""
-    result = await session.execute(
+    """Активная сессия по номеру в пределах одного шлагбаума/зоны.
+
+    `lock` — заблокировать строку до конца транзакции: выезд меняет оплату и не
+    должен пересечься с параллельным выездом или платежом.
+    """
+    stmt = (
         select(ParkingSession)
         .where(
             ParkingSession.plate_number == plate,
@@ -110,6 +122,11 @@ async def _find_active_at_gate(
         )
         .order_by(ParkingSession.entry_time.desc())
     )
+    if lock:
+        stmt = stmt.with_for_update(key_share=True).execution_options(
+            populate_existing=True
+        )
+    result = await session.execute(stmt)
     return result.scalars().first()
 
 
@@ -201,63 +218,95 @@ async def _autopay_enter(session: AsyncSession, parking: ParkingSession) -> None
 
 async def _autopay_exit(
     session: AsyncSession, parking: ParkingSession, due: float
-) -> bool:
-    """Попытка автосписания долга через Kaspi при выезде.
+) -> float:
+    """Автосписание долга через Kaspi при выезде. Возвращает списанную сумму.
 
-    Возвращает True, если списание прошло (сессию можно выпускать). При
-    USER_NOT_FOUND — водитель не подключил автосписание, откатываемся на ручную
-    оплату (False). Прочие ошибки (INSUFFICIENT_FUNDS и т.п.) фиксируем в Payment.
+    Если итог прошлой попытки неизвестен (таймаут, 5xx), Kaspi мог успеть списать
+    деньги. Такая попытка остаётся pending, и следующий выезд повторяет ЕЁ же —
+    с тем же requestId и суммой, чтобы Kaspi узнал повтор, а не списал второй раз.
     """
-    result = await KaspiAutoPayClient().exit(parking.plate_number, due, parking.id)
-    if result.is_success:
-        session.add(
-            Payment(
-                session_id=parking.id,
-                amount=due,
-                currency="KZT",
-                status=PaymentStatus.PAID,
-                provider="kaspi_autopay",
-                provider_payment_id=result.request_id,
-                provider_txn_id=result.transaction_id,
-                paid_at=datetime.now(timezone.utc),
+    attempts = (
+        (
+            await session.execute(
+                select(Payment)
+                .where(
+                    Payment.session_id == parking.id,
+                    Payment.provider == "kaspi_autopay",
+                )
+                .order_by(Payment.id)
             )
         )
-        parking.paid_amount = round((parking.paid_amount or 0.0) + due, 2)
+        .scalars()
+        .all()
+    )
+    charged = 0.0
+    pending = next((p for p in attempts if p.status == PaymentStatus.PENDING), None)
+    if pending is not None:
+        if not await _autopay_attempt(parking, pending):
+            return 0.0
+        charged = pending.amount
+        due = round(due - charged, 2)
+        if due <= 0.009:
+            return charged
+
+    # requestId выводим из сессии и номера попытки: он не меняется, даже если
+    # процесс упал во время запроса и транзакция откатилась.
+    started = _as_aware(parking.series_started_at) or _as_aware(parking.entry_time)
+    seed = f"parking:{parking.id}:{parking.plate_number}:{started}:{len(attempts)}"
+    payment = Payment(
+        session_id=parking.id,
+        amount=due,
+        currency="KZT",
+        status=PaymentStatus.PENDING,
+        provider="kaspi_autopay",
+        provider_payment_id=uuid.uuid5(uuid.NAMESPACE_OID, seed).hex,
+    )
+    session.add(payment)
+    await session.flush()
+    if await _autopay_attempt(parking, payment):
+        charged = round(charged + payment.amount, 2)
+    return charged
+
+
+async def _autopay_attempt(parking: ParkingSession, payment: Payment) -> bool:
+    """Отправить попытку в Kaspi и записать итог. True — деньги списаны."""
+    result = await KaspiAutoPayClient().exit(
+        parking.plate_number,
+        payment.amount,
+        parking.id,
+        request_id=payment.provider_payment_id,
+    )
+    payment.error_code = None if result.is_success else result.error_code
+    if result.is_success:
+        payment.status = PaymentStatus.PAID
+        payment.provider_txn_id = result.transaction_id
+        payment.paid_at = datetime.now(timezone.utc)
+        parking.paid_amount = round((parking.paid_amount or 0.0) + payment.amount, 2)
         logger.info(
             "Kaspi autopay: сессия #%s (%s) списано %.2f (txn=%s)",
             parking.id,
             parking.plate_number,
-            due,
+            payment.amount,
             result.transaction_id,
         )
         return True
-
-    if result.error_code and result.error_code != "USER_NOT_FOUND":
-        # Фиксируем неуспешную попытку для разбора (карта отклонена, нет средств…)
-        session.add(
-            Payment(
-                session_id=parking.id,
-                amount=due,
-                currency="KZT",
-                status=PaymentStatus.FAILED,
-                provider="kaspi_autopay",
-                provider_payment_id=result.request_id,
-                error_code=result.error_code,
-            )
-        )
+    if not result.is_uncertain:
+        payment.status = PaymentStatus.FAILED
     logger.info(
-        "Kaspi autopay не прошёл для %s: %s",
-        parking.plate_number,
-        result.error_code or "USER_NOT_FOUND",
+        "Kaspi autopay не прошёл для %s: %s", parking.plate_number, result.error_code
     )
     return False
 
 
 async def handle_recognition_event(
-    session: AsyncSession, event: RecognitionEvent
+    session: AsyncSession, event: RecognitionEvent, *, confirmed: bool = False
 ) -> SessionResult:
-    """Точка входа: применить событие к парковочным сессиям."""
-    if _is_low_confidence(event):
+    """Точка входа: применить событие к парковочным сессиям.
+
+    `confirmed` — номер сверил оператор: порог уверенности и проверку на похожий
+    номер (±1 символ) не применяем, иначе событие навсегда осталось бы в очереди.
+    """
+    if _is_low_confidence(event) and not (confirmed and event.plate_number):
         event.flag = EventFlag.LOW_CONFIDENCE
         logger.info(
             "low_confidence: номер=%s conf=%s → ручная проверка",
@@ -267,9 +316,9 @@ async def handle_recognition_event(
         return SessionResult("low_confidence")
 
     if event.direction == Direction.ENTRY:
-        return await _handle_entry(session, event)
+        return await _handle_entry(session, event, confirmed=confirmed)
     if event.direction == Direction.EXIT:
-        return await _handle_exit(session, event)
+        return await _handle_exit(session, event, confirmed=confirmed)
 
     # ТС-7: направление не определено — сессии не трогаем, событие в ручную
     # проверку; оператор назначит ENTRY/EXIT через админку.
@@ -316,7 +365,7 @@ async def _open_session(
 
 
 async def _handle_entry(
-    session: AsyncSession, event: RecognitionEvent
+    session: AsyncSession, event: RecognitionEvent, *, confirmed: bool = False
 ) -> SessionResult:
     gate_id = await _resolve_gate_id(session, event)
 
@@ -351,22 +400,32 @@ async def _handle_entry(
         # Старую сессию закрываем как auto_closed (на ручную проверку),
         # для машины открываем новую активную.
         if ev_at is not None and last is not None and (ev_at - last) > reentry:
-            active.status = SessionStatus.AUTO_CLOSED
+            # Был отказ на выезде за неуплату → долг известен: фиксируем его как
+            # unpaid, а не прячем в auto_closed.
+            has_debt = (active.price or 0.0) - (active.paid_amount or 0.0) > 0.009
+            if has_debt:
+                active.status = SessionStatus.UNPAID
+                active.exit_time = active.entry_time + timedelta(
+                    seconds=active.duration_seconds or 0
+                )
+            else:
+                active.status = SessionStatus.AUTO_CLOSED
             # Снимаем старую сессию с активного индекса ДО вставки новой, иначе
             # частичный уникальный индекс (uq_active_session_plate_gate) отвергнет
             # INSERT — на миг обе были бы active по одному номеру.
             await session.flush()
             logger.warning(
-                "ENTRY при зависшей сессии #%s (%s): старая → auto_closed, "
+                "ENTRY при зависшей сессии #%s (%s): старая → %s, "
                 "открываем новую (пропущенный выезд?)",
                 active.id,
                 event.plate_number,
+                active.status,
             )
             parking = await _open_session(session, event, gate_id, access)
             return SessionResult(
                 "reentry_new_session",
                 parking.id,
-                detail=f"old={active.id} auto_closed",
+                detail=f"old={active.id} {active.status}",
             )
 
         return _apply_duplicate_entry(session, event, active, window)
@@ -374,7 +433,11 @@ async def _handle_entry(
     # ТС-9: точного совпадения нет, но есть активная сессия с номером,
     # отличающимся на 1 символ — возможная ошибка распознавания (O↔0, I↔1).
     # Автоматически ничего не делаем: событие на ручную проверку.
-    near = await _find_similar_active(session, event.plate_number, gate_id)  # type: ignore[arg-type]
+    near = (
+        None
+        if confirmed
+        else await _find_similar_active(session, event.plate_number, gate_id)  # type: ignore[arg-type]
+    )
     if near is not None:
         event.flag = EventFlag.POSSIBLE_MISREAD
         logger.warning(
@@ -465,9 +528,16 @@ def _apply_duplicate_entry(
     return SessionResult("updated_last_seen", active.id)
 
 
-async def _handle_exit(session: AsyncSession, event: RecognitionEvent) -> SessionResult:
+async def _handle_exit(
+    session: AsyncSession, event: RecognitionEvent, *, confirmed: bool = False
+) -> SessionResult:
     gate_id = await _resolve_gate_id(session, event)
-    active = await _find_active_at_gate(session, event.plate_number, gate_id)  # type: ignore[arg-type]
+    active = await _find_active_at_gate(
+        session,
+        event.plate_number,  # type: ignore[arg-type]
+        gate_id,
+        lock=True,
+    )
 
     if active is None:
         # Возможно, это повторный EXIT по уже закрытой сессии — гасим в окне дедупа
@@ -485,7 +555,11 @@ async def _handle_exit(session: AsyncSession, event: RecognitionEvent) -> Sessio
 
         # ТС-9: активной сессии с таким номером нет, но есть с номером ±1 символ —
         # возможно, OCR ошибся в символе. Чужую сессию не закрываем, на проверку.
-        near = await _find_similar_active(session, event.plate_number, gate_id)  # type: ignore[arg-type]
+        near = (
+            None
+            if confirmed
+            else await _find_similar_active(session, event.plate_number, gate_id)  # type: ignore[arg-type]
+        )
         if near is not None:
             event.flag = EventFlag.POSSIBLE_MISREAD
             logger.warning(
@@ -507,12 +581,20 @@ async def _handle_exit(session: AsyncSession, event: RecognitionEvent) -> Sessio
         )
         return SessionResult("event_without_session")
 
-    # Фактическое время стоянки (клампим в ≥0 — сбитые часы камеры не должны
-    # давать отрицательную длительность).
     entry = _as_aware(active.entry_time)
     exit_at = _as_aware(event.event_time)
+    # Выезд раньше въезда — сбитые часы камеры или подмена. Посчитать стоянку
+    # нельзя (вышло бы 0 ₸ и бесплатный выезд) — на ручную проверку.
+    if entry is not None and exit_at is not None and exit_at < entry:
+        event.flag = EventFlag.TIME_MISMATCH
+        logger.warning(
+            "time_mismatch: EXIT %s раньше въезда сессии #%s — сессия не закрыта",
+            event.plate_number,
+            active.id,
+        )
+        return SessionResult("time_mismatch", active.id, detail="выезд раньше въезда")
     if entry is not None and exit_at is not None:
-        active.duration_seconds = max(0, int((exit_at - entry).total_seconds()))
+        active.duration_seconds = int((exit_at - entry).total_seconds())
     tariff = await get_active_tariff(session)
 
     # Цена — через единую price_for_session (зелёный/жёлтый/обычный + клампинг),
@@ -526,8 +608,7 @@ async def _handle_exit(session: AsyncSession, event: RecognitionEvent) -> Sessio
     # Успех → списание учтено (due=0), сессию выпускаем; иначе — ручная оплата.
     if due > 0.009 and settings.kaspi_autopay_enabled:
         try:
-            if await _autopay_exit(session, active, due):
-                due = 0.0
+            due = round(due - await _autopay_exit(session, active, due), 2)
         except Exception:  # noqa: BLE001
             logger.exception(
                 "Kaspi autopay exit упал для %s — переходим к ручной оплате",
@@ -582,9 +663,10 @@ _SORT_FIELDS = {
 }
 
 
-def _to_out(row: ParkingSession) -> ParkingSessionOut:
-    """Сериализовать сессию + посчитать parked_seconds (время стоянки)."""
+def _to_out(row: ParkingSession, tariff: Tariff | None = None) -> ParkingSessionOut:
+    """Сериализовать сессию + посчитать время стоянки и долг на сейчас."""
     out = ParkingSessionOut.model_validate(row)
+    out.amount_due = due_amount(row, tariff)
     if row.status == SessionStatus.ACTIVE and row.entry_time is not None:
         entry = _as_aware(row.entry_time)
         now = datetime.now(timezone.utc)
@@ -630,15 +712,9 @@ async def list_sessions(
     if gate_id is not None:
         conditions.append(ParkingSession.gate_id == gate_id)
     if date_from:
-        conditions.append(
-            ParkingSession.entry_time
-            >= datetime.combine(date_from, time.min, tzinfo=timezone.utc)
-        )
+        conditions.append(ParkingSession.entry_time >= day_start(date_from))
     if date_to:
-        conditions.append(
-            ParkingSession.entry_time
-            <= datetime.combine(date_to, time.max, tzinfo=timezone.utc)
-        )
+        conditions.append(ParkingSession.entry_time < next_day_start(date_to))
     if stale:
         # ТС-8: активные дольше порога — «зависшие», на ручной разбор
         cutoff = datetime.now(timezone.utc) - timedelta(
@@ -668,9 +744,10 @@ async def list_sessions(
         .all()
     )
 
+    tariff = await get_active_tariff(session)
     pages = (total + limit - 1) // limit if total else 0
     return PaginatedSessions(
-        items=[_to_out(r) for r in rows],
+        items=[_to_out(r, tariff) for r in rows],
         total=total,
         page=page,
         limit=limit,
@@ -694,7 +771,8 @@ async def list_active_sessions(
         .scalars()
         .all()
     )
-    return [_to_out(r) for r in rows]
+    tariff = await get_active_tariff(session)
+    return [_to_out(r, tariff) for r in rows]
 
 
 @router.get("/parking-sessions/unpaid", response_model=list[ParkingSessionOut])
@@ -713,7 +791,8 @@ async def list_unpaid_sessions(
         .scalars()
         .all()
     )
-    return [_to_out(r) for r in rows]
+    tariff = await get_active_tariff(session)
+    return [_to_out(r, tariff) for r in rows]
 
 
 @router.get("/parking-sessions/{session_id}", response_model=ParkingSessionOut)
@@ -725,7 +804,7 @@ async def get_parking_session(
     row = await session.get(ParkingSession, session_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Сессия не найдена")
-    return _to_out(row)
+    return _to_out(row, await get_active_tariff(session))
 
 
 @router.post("/parking-sessions/{session_id}/cancel", response_model=ParkingSessionOut)

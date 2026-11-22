@@ -14,7 +14,7 @@ T0 = datetime(2026, 6, 13, 10, 0, 0, tzinfo=timezone.utc)
 
 
 @pytest_asyncio.fixture
-async def client(sessionmaker_):
+async def client(sessionmaker_, admin_headers):
     app = FastAPI()
     app.include_router(payment_module.router)
 
@@ -29,7 +29,9 @@ async def client(sessionmaker_):
 
     app.dependency_overrides[get_session] = _override_get_session
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as c:
+    async with AsyncClient(
+        transport=transport, base_url="http://test", headers=admin_headers
+    ) as c:
         yield c
 
 

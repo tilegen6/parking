@@ -6,7 +6,7 @@ Kaspi дёргает единый эндпоинт GET /api/kaspi/pay с пар�
     сессия и на какую сумму. Возвращаем result=0 + sum, либо result=1.
   * command=pay   — оплата: кредитуем сессию, создаём Payment(provider=kaspi),
     возвращаем result=0 + prv_txn (id нашего платежа). Идемпотентно по txn_id
-    (повтор с тем же txn_id → result=3, без двойного списания; Протокол §7).
+    (повтор с тем же txn_id → тот же result=0, без двойного списания; Протокол §7).
 
 Ответ — XML (по спецификации) или JSON, коды result 0/1/2/3/4/5 (Протокол §9).
 Доступ ограничен IP-allowlist Kaspi (см. core.security.verify_kaspi_source).
@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from datetime import datetime, timezone
 from typing import Annotated, Any
 from xml.sax.saxutils import escape
@@ -30,8 +31,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.config import settings
 from src.core.security import verify_kaspi_source
 from src.database import get_session
-from src.models import Payment, PaymentStatus
+from src.models import Payment, PaymentStatus, UserRole
 from src.modules.access import normalize_plate
+from src.modules.auth import require_role
 from src.modules.payment import amount_due, credit_session
 from src.modules.session import find_active_session
 
@@ -148,10 +150,12 @@ async def _handle_pay(
         .first()
     )
     if existing is not None:
+        # Протокол §7: на повтор с тем же txn_id возвращаем РЕЗУЛЬТАТ предыдущего
+        # запроса. Запись существует только для успешной оплаты → result=0.
         return _render(
             {
                 "txn_id": txn_id,
-                "result": KaspiResult.ALREADY_PAID,
+                "result": KaspiResult.OK,
                 "prv_txn": existing.id,
                 "sum": _fmt_sum(existing.amount),
             },
@@ -162,14 +166,16 @@ async def _handle_pay(
     if parking is None:
         return _render({"txn_id": txn_id, "result": KaspiResult.NOT_FOUND}, fmt)
 
+    # Зачисляем ровно то, что прислал Kaspi. Без суммы (или с inf/nan/≤0) платёж
+    # не проводим: угадывать сумму = закрыть долг без денег.
     try:
-        amount = float(sum_raw) if sum_raw is not None else 0.0
-    except ValueError:
+        amount = round(float(sum_raw or ""), 2)
+    except (ValueError, OverflowError):
+        amount = 0.0
+    if not math.isfinite(amount) or amount <= 0:
         return _render(
             {"txn_id": txn_id, "result": KaspiResult.ERROR, "comment": "bad sum"}, fmt
         )
-    if amount <= 0:
-        amount = await amount_due(session, parking)
 
     payment = Payment(
         session_id=parking.id,
@@ -181,9 +187,8 @@ async def _handle_pay(
         paid_at=datetime.now(timezone.utc),
     )
     session.add(payment)
-    await credit_session(session, parking.id, amount)
     try:
-        await session.flush()
+        await credit_session(session, parking.id, amount)
     except IntegrityError:
         # Гонка одновременных pay с одним txn_id — не задваиваем (Протокол §7)
         await session.rollback()
@@ -201,10 +206,11 @@ async def _handle_pay(
         )
         prv = existing.id if existing else txn_id
         amt = existing.amount if existing else amount
+        # Протокол §7: возвращаем результат предыдущего (успешного) запроса — result=0
         return _render(
             {
                 "txn_id": txn_id,
-                "result": KaspiResult.ALREADY_PAID,
+                "result": KaspiResult.OK,
                 "prv_txn": prv,
                 "sum": _fmt_sum(amt),
             },
@@ -237,9 +243,9 @@ async def _handle_pay(
 debug_router = APIRouter(prefix="/api/v1", tags=["kaspi-debug"])
 
 
-@debug_router.get("/kaspi/info")
+@debug_router.get("/kaspi/info", dependencies=[Depends(require_role(*UserRole.ALL))])
 async def kaspi_info() -> dict[str, Any]:
-    """Публичный статус интеграции Kaspi для Студии (без секретов)."""
+    """Статус интеграции Kaspi для Студии (без секретов)."""
     return {
         "payment_provider": settings.payment_provider,
         "provider_enabled": settings.kaspi_provider_enabled,
@@ -247,7 +253,10 @@ async def kaspi_info() -> dict[str, Any]:
     }
 
 
-@debug_router.post("/kaspi/autopay/simulate-exit")
+@debug_router.post(
+    "/kaspi/autopay/simulate-exit",
+    dependencies=[Depends(require_role(UserRole.ADMIN))],
+)
 async def simulate_autopay_exit(
     session: SessionDep,
     request: Request,
@@ -259,6 +268,11 @@ async def simulate_autopay_exit(
     """
     if not settings.debug:
         raise HTTPException(status_code=404, detail="Not found")
+    if settings.kaspi_autopay_enabled:
+        # Боевые реквизиты: «проба» спишет настоящие деньги мимо учёта
+        raise HTTPException(
+            status_code=409, detail="Автосписание включено — проба спишет деньги"
+        )
     body = await request.json()
     session_id = int(body.get("session_id", 0))
 

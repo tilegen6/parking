@@ -108,7 +108,8 @@ async def test_filter_by_status(client, seeded):
 
 
 async def test_filter_by_date(client, db):
-    start = datetime(2026, 6, 15, tzinfo=timezone.utc)
+    # Сутки — по времени объекта (Алматы, UTC+5), а не по UTC
+    start = datetime(2026, 6, 14, 19, tzinfo=timezone.utc)
     times = [
         start - timedelta(microseconds=1),
         start,

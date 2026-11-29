@@ -74,6 +74,8 @@ python capture_server.py --port 8088 --out captures/
 python analyze.py captures/
 
 # 3) Проиграть sample/captured payload в backend
+# INGEST_TOKEN — то же значение, что в .env backend, иначе ответ 401.
+# Для service.py вне Docker нужен ещё CV_BACKEND_URL=http://localhost:8000
 python replay.py samples/anpr_entry.xml --to http://localhost:8000/api/v1/hikvision/anpr-event
 ```
 

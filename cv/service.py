@@ -16,12 +16,16 @@ from __future__ import annotations
 
 import base64
 import os
+import re
+import secrets
 import sys
 import threading
+import time
 from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import httpx
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -31,18 +35,29 @@ try:
 except ImportError:  # pragma: no cover
     cv2 = None  # type: ignore[assignment]
 
-from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile  # noqa: E402
+from fastapi import (  # noqa: E402
+    APIRouter,
+    Body,
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    UploadFile,
+)
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
 from recognizer.config import RecognizerConfig  # noqa: E402
 from recognizer.pipeline import Pipeline  # noqa: E402
-from recognizer.sink import BackendSink  # noqa: E402
+from recognizer.sink import BufferedBackendSink  # noqa: E402
 from recognizer.sources import DemoSource, StreamSource  # noqa: E402
 from recognizer.stream import StreamPipeline  # noqa: E402
 
 # Куда CV шлёт распознанные события (тот же приём, что у камеры). В docker —
-# сервис `backend`; переопределяется env CV_BACKEND_URL или полем backend_url.
+# сервис `backend`; переопределяется только через env CV_BACKEND_URL: вместе с
+# событием уходит секрет INGEST_TOKEN, адрес не должен приходить из запроса.
 DEFAULT_BACKEND_URL = os.environ.get("CV_BACKEND_URL", "http://backend:8000")
 
 # Лимиты загрузки (/recognize) — защита от DoS/decompression-bomb
@@ -89,6 +104,11 @@ DETECTORS: dict[str, dict] = {
     "whole": {
         "label": "Весь кадр (без детекции)",
         "desc": "OCR по всему кадру — для синтетики/готовых кропов",
+        "pkg": None,
+    },
+    "synthetic": {
+        "label": "Демо-стенд (по контуру)",
+        "desc": "находит плашку на синтетике — для имитации проездов без камеры",
         "pkg": None,
     },
 }
@@ -142,6 +162,53 @@ def _annotate(image: np.ndarray, plate: str | None, box) -> str:
     return f"data:image/png;base64,{b64}"
 
 
+# Пароль в URL потока (до последней @) — наружу не отдаём
+_URL_PASSWORD = re.compile(r"^([a-z][a-z0-9+.-]*://[^:@/]*):.*@", re.IGNORECASE)
+
+# Проверенные токены пользователей: Студия опрашивает сервис раз в секунду
+_ROLE_TTL_SECONDS = 30.0
+_roles: dict[str, tuple[str, float]] = {}
+
+
+def _caller_role(request: Request) -> str:
+    """Кто обращается: backend (общий секрет) или вошедший пользователь.
+
+    JWT здесь не разбираем — спрашиваем backend: он знает, не отключён ли
+    пользователь, и ключ подписи остаётся в одном месте.
+    """
+    expected = os.environ.get("INGEST_TOKEN", "")
+    given = request.headers.get("x-ingest-token", "")
+    if expected and secrets.compare_digest(given.encode(), expected.encode()):
+        return "service"
+    auth = request.headers.get("authorization", "")
+    if not auth.lower().startswith("bearer "):
+        raise HTTPException(401, "Требуется вход")
+    now = time.monotonic()
+    for key in [k for k, (_, until) in list(_roles.items()) if until <= now]:
+        _roles.pop(key, None)
+    cached = _roles.get(auth)
+    if cached:
+        return cached[0]
+    try:
+        r = httpx.get(
+            DEFAULT_BACKEND_URL.rstrip("/") + "/api/v1/auth/me",
+            headers={"Authorization": auth},
+            timeout=5,
+        )
+    except httpx.HTTPError as e:
+        raise HTTPException(503, "Не удалось проверить вход: backend недоступен") from e
+    if r.status_code != 200:
+        raise HTTPException(401, "Недействительный токен")
+    role = str(r.json().get("role"))
+    _roles[auth] = (role, now + _ROLE_TTL_SECONDS)
+    return role
+
+
+def require_operator(role: str = Depends(_caller_role)) -> None:
+    if role not in ("service", "admin", "operator"):
+        raise HTTPException(403, "Недостаточно прав")
+
+
 class StreamStartReq(BaseModel):
     url: str  # rtsp://… | http://phone:8080/video | индекс вебки | "demo"
     direction: str = "entry"  # entry | exit (топология: камера въезда/выезда)
@@ -150,7 +217,6 @@ class StreamStartReq(BaseModel):
     # Независимый выбор осей — переопределяет version, если задан хоть один:
     engine: str | None = None  # OCR: fastplate | easyocr | template
     detector: str | None = None  # детектор: plate | yolo | whole
-    backend_url: str | None = None  # переопределить приёмник событий
 
 
 class _Handle:
@@ -194,6 +260,9 @@ class StreamManager:
         self._events: deque = deque(maxlen=200)
         self._seq = 0
         self._lock = threading.Lock()
+        # Запуск/остановка целиком по одному: два одновременных старта одной
+        # камеры иначе оставляли второй воркер работать без присмотра.
+        self._control = threading.RLock()
 
     def _build(self, req: StreamStartReq, engine: str, detector: str):  # noqa: ANN202
         # Реюзаем модели кэшированного пайплайна пары, но свой cfg с direction
@@ -209,7 +278,7 @@ class StreamManager:
         sinks = {
             "json": [],
             "annot": [],
-            "backend": [BackendSink(req.backend_url or DEFAULT_BACKEND_URL)],
+            "backend": [BufferedBackendSink(DEFAULT_BACKEND_URL)],
         }
         sp = StreamPipeline(pipeline, cfg, sinks=sinks)
         source: DemoSource | StreamSource
@@ -223,10 +292,16 @@ class StreamManager:
         return _Handle(req.camera_name, req.url, req.direction, label, source, sp)
 
     def start(self, req: StreamStartReq, engine: str, detector: str) -> dict:
+        with self._control:
+            return self._start(req, engine, detector)
+
+    def _start(self, req: StreamStartReq, engine: str, detector: str) -> dict:
         with self._lock:
             old = self._streams.get(req.camera_name)
         if old is not None:
             self._stop_handle(old)
+            if old.thread is not None and old.thread.is_alive():
+                raise HTTPException(409, "прежний поток ещё останавливается")
         handle = self._build(req, engine, detector)
         handle.thread = threading.Thread(target=self._run, args=(handle,), daemon=True)
         with self._lock:
@@ -258,6 +333,9 @@ class StreamManager:
                     "direction": rec.get("direction"),
                     "confidence": rec.get("confidence"),
                     "flag": rec.get("flag"),
+                    # open — сигнал шлагбауму (машина ещё перед стрелой),
+                    # observe — только учёт (уверенности не хватило / трек закрыт)
+                    "decision": rec.get("decision", "observe"),
                     "backend_action": br.get("session_action"),
                     "backend_error": rec.get("backend_error"),
                     "time": rec.get("event_time"),
@@ -285,6 +363,10 @@ class StreamManager:
         handle.running = False
 
     def stop(self, camera: str) -> dict:
+        with self._control:
+            return self._stop(camera)
+
+    def _stop(self, camera: str) -> dict:
         with self._lock:
             handle = self._streams.get(camera)
         if handle is None:
@@ -299,13 +381,14 @@ class StreamManager:
         return result
 
     def stop_all(self) -> None:
-        with self._lock:
-            handles = list(self._streams.items())
-        for name, h in handles:
-            self._stop_handle(h)
+        with self._control:
             with self._lock:
-                if h.thread is None or not h.thread.is_alive():
-                    self._streams.pop(name, None)
+                handles = list(self._streams.items())
+            for name, h in handles:
+                self._stop_handle(h)
+                with self._lock:
+                    if h.thread is None or not h.thread.is_alive():
+                        self._streams.pop(name, None)
 
     def status(self, camera: str | None = None) -> dict:
         with self._lock:
@@ -320,13 +403,28 @@ class StreamManager:
             streams.append(
                 {
                     "camera": h.camera,
-                    "url": h.url,
+                    "url": _URL_PASSWORD.sub(r"\1:•••@", h.url),
                     "direction": h.direction,
                     "version": h.version,
                     "running": h.running,
                     "error": h.error,
                     "frames": h.sp.frames_seen,
+                    # отсеяно фильтром качества — растёт при плохом освещении/смазе
+                    "frames_dropped": getattr(h.sp, "frames_dropped", 0),
                     "events": h.sp.events_emitted,
+                    # сигналов «открыть шлагбаум» (машина была перед стрелой)
+                    "opens": getattr(h.sp, "opens_emitted", 0),
+                    # треков, по которым решение так и не приняли → нужен оператор
+                    "stalled": getattr(h.sp, "stalled", 0),
+                    # почему НЕ открыли последний раз: stale_hit / few_votes /
+                    # no_agreement / low_confidence / never_grew / leaving / ...
+                    "last_reason": getattr(h.sp, "last_reason", ""),
+                    "tracks_active": len(getattr(h.sp, "_tracks", {})),
+                    # событий ждут отправки: backend недоступен
+                    "backend_pending": sum(
+                        getattr(s, "pending", 0)
+                        for s in (getattr(h.sp, "sinks", None) or {}).get("backend", [])
+                    ),
                     "last_plate": h.sp.last_plate,
                     "opened": getattr(src, "opened", None),
                     "reconnects": getattr(src, "reconnects", None),
@@ -420,6 +518,10 @@ def create_app(cfg: RecognizerConfig | None = None) -> FastAPI:
 
     stream_mgr = StreamManager(get_pipeline, base_conf)
 
+    # Всё, кроме /health, — только для вошедших; потоками управляет оператор
+    api = APIRouter(dependencies=[Depends(_caller_role)])
+    operator_only = [Depends(require_operator)]
+
     @app.get("/health")
     def health() -> dict:
         d = PIPELINE_VERSIONS[default_version]
@@ -431,7 +533,7 @@ def create_app(cfg: RecognizerConfig | None = None) -> FastAPI:
             "versions": list(PIPELINE_VERSIONS),
         }
 
-    @app.get("/versions")
+    @api.get("/versions")
     def versions() -> dict:
         return {
             "default": default_version,
@@ -463,7 +565,7 @@ def create_app(cfg: RecognizerConfig | None = None) -> FastAPI:
             ],
         }
 
-    @app.post("/recognize")
+    @api.post("/recognize")
     async def recognize(
         file: UploadFile = File(...),
         version: str | None = Form(default=None),
@@ -506,32 +608,39 @@ def create_app(cfg: RecognizerConfig | None = None) -> FastAPI:
         }
 
     # ── Живой поток с камеры (RTSP/телефон) ──────────────────────────────
-    @app.post("/stream/start")
+    @api.post("/stream/start", dependencies=operator_only)
     def stream_start(req: StreamStartReq) -> dict:
         if req.direction not in ("entry", "exit"):
             raise HTTPException(400, "direction: entry | exit")
         eng, det = resolve(req.version, req.engine, req.detector)
+        # Демо-стенд: боевые ONNX-детекторы синтетику не находят и не дают бокс,
+        # а без бокса не проверить ни зону, ни приближение — сценарий открытия
+        # шлагбаума стал бы непроверяемым. Подставляем контурный детектор, если
+        # оператор явно не выбрал другой.
+        if req.url == "demo" and req.detector is None:
+            eng, det = "template", "synthetic"
         try:
             return stream_mgr.start(req, eng, det)
         except RuntimeError as e:  # движок/детектор не установлен / нет cv2
             raise HTTPException(400, str(e)) from e
 
-    @app.post("/stream/stop")
+    @api.post("/stream/stop", dependencies=operator_only)
     def stream_stop(camera_name: str = Body("cv-stream", embed=True)) -> dict:
         return stream_mgr.stop(camera_name)
 
-    @app.get("/stream/status")
+    @api.get("/stream/status", dependencies=operator_only)
     def stream_status() -> dict:
         return stream_mgr.status()
 
-    @app.get("/stream/events")
+    @api.get("/stream/events", dependencies=operator_only)
     def stream_events(since: int = 0) -> dict:
         return stream_mgr.events(since)
 
-    @app.get("/stream/preview")
+    @api.get("/stream/preview", dependencies=operator_only)
     def stream_preview(camera_name: str = "cv-stream") -> dict:
         return stream_mgr.preview(camera_name)
 
+    app.include_router(api)
     return app
 
 

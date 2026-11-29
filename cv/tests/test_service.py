@@ -1,6 +1,10 @@
 """Тест CV-сервиса через FastAPI TestClient (движок template, без torch)."""
 
+import os
+
 import pytest
+
+os.environ.setdefault("INGEST_TOKEN", "test-only-ingest-token")
 
 cv2 = pytest.importorskip("cv2")
 pytest.importorskip("fastapi")
@@ -17,7 +21,10 @@ def _client() -> TestClient:
     cfg = RecognizerConfig(
         engine="template", detector="whole", confidence_threshold=0.5
     )
-    return TestClient(service.create_app(cfg))
+    return TestClient(
+        service.create_app(cfg),
+        headers={"X-Ingest-Token": os.environ["INGEST_TOKEN"]},
+    )
 
 
 def test_health():

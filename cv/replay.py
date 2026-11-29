@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 from pathlib import Path
@@ -51,7 +52,11 @@ def _send(client: httpx.Client, url: str, xml_path: Path, with_photo: bool) -> N
             "image/jpeg",
         )
     try:
-        r = client.post(url, files=files)
+        r = client.post(
+            url,
+            files=files,
+            headers={"X-Ingest-Token": os.environ.get("INGEST_TOKEN", "")},
+        )
         print(f"  -> {xml_path.name}: HTTP {r.status_code}  {r.text[:200]}")
     except httpx.HTTPError as exc:
         print(f"  !! {xml_path.name}: ошибка соединения: {exc}", file=sys.stderr)

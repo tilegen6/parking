@@ -3,18 +3,15 @@ import {
   useConfirmPaymentMock,
   useCreatePayment,
   useSession,
-  useTariffs,
 } from "../api/hooks";
 import { PaymentPanel } from "../components/PaymentPanel";
 import { PlateReadout } from "../components/PlateReadout";
-import { amountDue } from "../lib/tariff";
 
 export function PaymentPage() {
   const { sessionId } = useParams();
   const id = Number(sessionId);
   const navigate = useNavigate();
   const session = useSession(id);
-  const tariffs = useTariffs();
   const createPayment = useCreatePayment();
   const confirm = useConfirmPaymentMock();
   const paying = createPayment.isPending || confirm.isPending;
@@ -32,8 +29,7 @@ export function PaymentPage() {
   };
 
   const s = session.data;
-  const activeTariff = tariffs.data?.find((t) => t.is_active) ?? null;
-  const due = s ? amountDue(s, activeTariff) : 0;
+  const due = s?.amount_due ?? 0;
 
   return (
     <div className="mx-auto max-w-md space-y-6">

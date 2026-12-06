@@ -1,9 +1,19 @@
 // Клиент CV-сервиса: распознавание загруженного фото номера.
 // Сервис поднимается локально: `python cv/service.py` (порт 8090).
 
+import { getToken } from "./client";
+
 const CV_URL =
   (import.meta.env.VITE_CV_URL as string | undefined)?.replace(/\/$/, "") ??
   "http://localhost:8090";
+
+/** fetch к CV с токеном входа: без него сервис отвечает 401. */
+function cvFetch(path: string, init?: RequestInit): Promise<Response> {
+  const headers = new Headers(init?.headers);
+  const token = getToken();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  return fetch(`${CV_URL}${path}`, { ...init, headers });
+}
 
 export interface RecognizeResult {
   plate_number: string | null;
@@ -58,7 +68,7 @@ export async function recognizePlate(
   if (choice?.version) form.append("version", choice.version);
   if (choice?.engine) form.append("engine", choice.engine);
   if (choice?.detector) form.append("detector", choice.detector);
-  const res = await fetch(`${CV_URL}/recognize`, { method: "POST", body: form });
+  const res = await cvFetch("/recognize", { method: "POST", body: form });
   if (!res.ok) {
     let detail = res.statusText;
     try {
@@ -72,7 +82,7 @@ export async function recognizePlate(
 }
 
 export async function getPipelineVersions(): Promise<PipelineCatalog> {
-  const res = await fetch(`${CV_URL}/versions`);
+  const res = await cvFetch("/versions");
   if (!res.ok) throw new Error(res.statusText);
   return (await res.json()) as PipelineCatalog;
 }
@@ -92,6 +102,16 @@ export interface StreamStatus {
   opened: boolean | null;
   reconnects: number | null;
   source_error: string | null;
+  /** Кадров отсеяно фильтром качества (смаз/темнота). */
+  frames_dropped?: number;
+  /** Сколько раз дали сигнал «открыть шлагбаум». */
+  opens?: number;
+  /** Треков, по которым решение так и не приняли — нужен оператор. */
+  stalled?: number;
+  /** Почему НЕ открыли в последний раз (stale_hit, few_votes, …). */
+  last_reason?: string;
+  /** Сколько машин сейчас в кадре (живых треков). */
+  tracks_active?: number;
 }
 
 export interface StreamEvent {
@@ -104,6 +124,8 @@ export interface StreamEvent {
   backend_action: string | null;
   backend_error: string | null;
   time: string | null;
+  /** open — был сигнал открыть шлагбаум; observe — только учёт. */
+  decision?: "open" | "observe";
 }
 
 export interface StartStreamBody {
@@ -117,7 +139,7 @@ export interface StartStreamBody {
 }
 
 async function cvJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${CV_URL}${path}`, init);
+  const res = await cvFetch(path, init);
   if (!res.ok) {
     let detail = res.statusText;
     try {

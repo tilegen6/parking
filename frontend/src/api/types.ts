@@ -8,7 +8,9 @@ export type EventFlag =
   | "duplicate"
   | "event_without_session"
   | "unknown_direction"
-  | "possible_misread";
+  | "possible_misread"
+  | "time_mismatch"
+  | "access_denied_red";
 
 export interface RecognitionEvent {
   id: number;
@@ -174,6 +176,8 @@ export interface ParkingSession {
   parked_seconds: number | null;
   price: number | null;
   paid_amount: number;
+  // Долг на сейчас: считает бэкенд (тариф + зелёный/жёлтый список)
+  amount_due: number;
   // Старт сдвигался на последний дубль у шлагбаума (ТС-2)
   entry_adjusted: boolean;
   // Активная дольше порога (24ч) — «зависла», ручной разбор (ТС-8)

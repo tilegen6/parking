@@ -13,6 +13,15 @@ export function formatDateTime(iso: string | null | undefined): string {
   });
 }
 
+/** ISO → значение для <input type="datetime-local"> в часовом поясе браузера. */
+export function toLocalInput(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 16);
+}
+
 export function formatConfidence(value: number | null): string {
   if (value === null || value === undefined) return "—";
   return `${Math.round(value * 100)}%`;
@@ -32,7 +41,7 @@ export const directionBadgeClass: Record<Direction, string> = {
 
 export const sessionStatusLabel: Record<SessionStatus, string> = {
   active: "На парковке",
-  unpaid: "Выехал",
+  unpaid: "Выехал с долгом",
   paid: "Оплачено",
   cancelled: "Отменена",
   whitelist: "Абонемент",
@@ -55,6 +64,8 @@ export const eventFlagLabel: Record<string, string> = {
   event_without_session: "выезд без сессии",
   unknown_direction: "направление?",
   possible_misread: "похож на активный ±1",
+  time_mismatch: "выезд раньше въезда",
+  access_denied_red: "красный список",
 };
 
 export const eventFlagBadgeClass: Record<string, string> = {
@@ -63,6 +74,8 @@ export const eventFlagBadgeClass: Record<string, string> = {
   event_without_session: "bg-rose-100 text-rose-700",
   unknown_direction: "bg-sky-100 text-sky-700",
   possible_misread: "bg-rose-100 text-rose-700",
+  time_mismatch: "bg-rose-100 text-rose-700",
+  access_denied_red: "bg-rose-100 text-rose-700",
 };
 
 // Способ проезда по спискам (метка сессии): зелёный/жёлтый

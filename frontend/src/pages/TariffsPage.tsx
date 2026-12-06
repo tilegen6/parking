@@ -7,6 +7,7 @@ import {
 } from "../api/hooks";
 import type { Tariff, TariffInput } from "../api/types";
 import { StatTile } from "../components/StatTile";
+import { useAuth } from "../context/AuthContext";
 import { formatMoney } from "../lib/tariff";
 
 interface FormState {
@@ -28,6 +29,7 @@ const EMPTY: FormState = {
 };
 
 export function TariffsPage() {
+  const isAdmin = useAuth().user?.role === "admin";
   const { data, isLoading, isError } = useTariffs();
   const createTariff = useCreateTariff();
   const updateTariff = useUpdateTariff();
@@ -110,6 +112,7 @@ export function TariffsPage() {
       </div>
 
       {/* Форма создания / редактирования */}
+      {isAdmin && (
       <form onSubmit={submit} className="card space-y-4 p-5">
         <div className="flex items-center justify-between">
           <div className="eyebrow">
@@ -205,6 +208,7 @@ export function TariffsPage() {
           )}
         </div>
       </form>
+      )}
 
       {/* Таблица тарифов */}
       <div className="card overflow-hidden">
@@ -247,6 +251,7 @@ export function TariffsPage() {
                   <ActiveBadge active={t.is_active} />
                 </td>
                 <td className="px-4 py-3">
+                  {isAdmin && (
                   <div className="flex justify-end gap-2">
                     <button
                       onClick={() => startEdit(t)}
@@ -262,6 +267,7 @@ export function TariffsPage() {
                       удалить
                     </button>
                   </div>
+                  )}
                 </td>
               </tr>
             ))}

@@ -9,6 +9,7 @@ import {
   useUpdateCamera,
 } from "../api/hooks";
 import { StatTile } from "../components/StatTile";
+import { useAuth } from "../context/AuthContext";
 import type { Camera, CameraInput } from "../api/types";
 import { formatDateTime } from "../lib/format";
 
@@ -30,6 +31,7 @@ const EMPTY: FormState = {
 };
 
 export function CamerasPage() {
+  const isAdmin = useAuth().user?.role === "admin";
   const { data, isLoading, isError } = useCameras();
   const gates = useGates();
   const createCamera = useCreateCamera();
@@ -158,6 +160,7 @@ export function CamerasPage() {
       </div>
 
       {/* Форма добавления / редактирования */}
+      {isAdmin && (
       <form onSubmit={submit} className="card space-y-4 p-5">
         <div className="flex items-center justify-between">
           <div className="eyebrow">
@@ -322,6 +325,7 @@ export function CamerasPage() {
           )}
         </div>
       </form>
+      )}
 
       {/* Таблица камер */}
       <div className="card overflow-x-auto">
@@ -409,10 +413,14 @@ export function CamerasPage() {
                     <RowButton onClick={() => doStream(cam, "stop")} disabled={busy}>
                       ■ Стоп
                     </RowButton>
+                    {isAdmin && (
+                      <>
                     <RowButton onClick={() => startEdit(cam)}>Изменить</RowButton>
                     <RowButton onClick={() => doDelete(cam)} danger>
                       Удалить
                     </RowButton>
+                      </>
+                    )}
                   </div>
                 </td>
               </tr>

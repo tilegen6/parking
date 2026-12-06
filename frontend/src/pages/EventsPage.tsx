@@ -1,10 +1,15 @@
 import { useState } from "react";
-import { useAssignDirection, useEvents } from "../api/hooks";
+import { useAssignDirection, useConfirmEvent, useEvents } from "../api/hooks";
 import { PhotoModal } from "../components/PhotoModal";
 import { PlateReadout } from "../components/PlateReadout";
 import { StatTile } from "../components/StatTile";
 import { Thumb } from "../components/Thumb";
-import type { Direction, EventFlag, EventsFilters } from "../api/types";
+import type {
+  Direction,
+  EventFlag,
+  EventsFilters,
+  RecognitionEvent,
+} from "../api/types";
 import {
   directionBadgeClass,
   directionLabel,
@@ -25,6 +30,31 @@ export function EventsPage() {
   const [page, setPage] = useState(1);
   const [photo, setPhoto] = useState<string | null>(null);
   const assign = useAssignDirection();
+  const confirmEvent = useConfirmEvent();
+
+  // Спорный номер: оператор сверяет с фото и при необходимости исправляет
+  const confirmPlate = (ev: RecognitionEvent) => {
+    const plate = window.prompt(
+      "Сверьте номер с фото и исправьте, если нужно:",
+      ev.plate_number ?? "",
+    );
+    if (!plate?.trim()) return;
+    let direction: "ENTRY" | "EXIT" | undefined;
+    if (ev.direction === "UNKNOWN") {
+      const answer = window.prompt("Направление: въезд или выезд?", "въезд");
+      if (answer === null) return;
+      const value = answer.trim().toLowerCase();
+      if (value !== "въезд" && value !== "выезд") {
+        window.alert("Введите «въезд» или «выезд»");
+        return;
+      }
+      direction = value === "выезд" ? "EXIT" : "ENTRY";
+    }
+    confirmEvent.mutate(
+      { eventId: ev.id, plate_number: plate.trim(), direction },
+      { onError: (e) => window.alert(e.message) },
+    );
+  };
 
   const filters: EventsFilters = {
     page,
@@ -251,6 +281,7 @@ export function EventsPage() {
                       </button>
                     </div>
                   ) : ev.flag ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
                     <span
                       className={`rounded px-2 py-0.5 text-xs font-medium ${
                         eventFlagBadgeClass[ev.flag] ?? "bg-slate-100 text-slate-500"
@@ -258,6 +289,17 @@ export function EventsPage() {
                     >
                       {eventFlagLabel[ev.flag] ?? ev.flag}
                     </span>
+                    {(ev.flag === "low_confidence" ||
+                      ev.flag === "possible_misread") && (
+                      <button
+                        disabled={confirmEvent.isPending}
+                        onClick={() => confirmPlate(ev)}
+                        className="rounded border border-line px-2 py-0.5 text-xs font-medium text-ink-500/80 transition hover:border-sky hover:text-sky-700 disabled:opacity-50"
+                      >
+                        Сверить номер
+                      </button>
+                    )}
+                    </div>
                   ) : (
                     <span className="text-xs text-ink-500/30">—</span>
                   )}

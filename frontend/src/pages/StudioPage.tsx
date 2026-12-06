@@ -16,7 +16,7 @@ import type { Direction, ParkingSession, Tariff } from "../api/types";
 import { PaymentPanel } from "../components/PaymentPanel";
 import { PlateReadout } from "../components/PlateReadout";
 import { formatDuration } from "../lib/format";
-import { amountDue, estimatePrice, formatMoney } from "../lib/tariff";
+import { estimatePrice, formatMoney } from "../lib/tariff";
 import { RecognizePage } from "./RecognizePage";
 import { StreamPanel } from "./StreamPanel";
 
@@ -315,7 +315,7 @@ export function StudioPage() {
   const cars = parking.data ?? [];
   // Должники: машины на парковке, у которых есть незакрытый долг по тарифу
   const owing = cars
-    .map((s) => ({ session: s, due: amountDue(s, activeTariff) }))
+    .map((s) => ({ session: s, due: s.amount_due }))
     .filter((x) => x.due > 0);
 
   return (
@@ -450,7 +450,7 @@ export function StudioPage() {
                     <span className="font-mono text-xs text-ink-500/60">
                       {formatDuration(s.parked_seconds)}
                     </span>
-                    {activeTariff && <PaidBadge session={s} tariff={activeTariff} />}
+                    {activeTariff && <PaidBadge session={s} />}
                   </div>
                 </div>
               ))}
@@ -954,8 +954,8 @@ function LogCard({ log, onClear }: { log: LogRow[]; onClear: () => void }) {
 }
 
 // Бейдж «оплачено / не оплачено» для карточки авто на парковке.
-function PaidBadge({ session, tariff }: { session: ParkingSession; tariff: Tariff }) {
-  const due = amountDue(session, tariff);
+function PaidBadge({ session }: { session: ParkingSession }) {
+  const due = session.amount_due;
   if (due > 0.009) {
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-700">

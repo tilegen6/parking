@@ -7,6 +7,7 @@ import {
 } from "../api/hooks";
 import type { Gate, GateInput } from "../api/types";
 import { StatTile } from "../components/StatTile";
+import { useAuth } from "../context/AuthContext";
 
 interface FormState {
   name: string;
@@ -18,6 +19,7 @@ interface FormState {
 const EMPTY: FormState = { name: "", zone: "", level: "1", is_active: true };
 
 export function GatesPage() {
+  const isAdmin = useAuth().user?.role === "admin";
   const { data, isLoading, isError } = useGates();
   const createGate = useCreateGate();
   const updateGate = useUpdateGate();
@@ -61,7 +63,7 @@ export function GatesPage() {
 
   const remove = (g: Gate) => {
     if (confirm(`Удалить шлагбаум «${g.name}»? Камеры/сессии останутся без зоны.`))
-      deleteGate.mutate(g.id);
+      deleteGate.mutate(g.id, { onError: (e) => alert(e.message) });
   };
 
   const total = data?.length ?? 0;
@@ -93,6 +95,7 @@ export function GatesPage() {
       </div>
 
       {/* Форма */}
+      {isAdmin && (
       <form onSubmit={submit} className="card space-y-4 p-5">
         <div className="flex items-center justify-between">
           <div className="eyebrow">
@@ -167,6 +170,7 @@ export function GatesPage() {
           )}
         </div>
       </form>
+      )}
 
       {/* Таблица */}
       <div className="card overflow-hidden">
@@ -201,6 +205,7 @@ export function GatesPage() {
                   <ActiveBadge active={g.is_active} />
                 </td>
                 <td className="px-4 py-3">
+                  {isAdmin && (
                   <div className="flex justify-end gap-2">
                     <button
                       onClick={() => startEdit(g)}
@@ -216,6 +221,7 @@ export function GatesPage() {
                       удалить
                     </button>
                   </div>
+                  )}
                 </td>
               </tr>
             ))}

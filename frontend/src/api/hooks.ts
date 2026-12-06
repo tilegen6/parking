@@ -339,6 +339,7 @@ export function useConfirmPaymentMock() {
     mutationFn: (providerPaymentId: string) =>
       api.post<Payment>("/api/v1/payments/webhook", {
         provider_payment_id: providerPaymentId,
+        status: "paid",
       }),
     onSuccess: () => qc.invalidateQueries(),
   });
@@ -361,6 +362,26 @@ export function useAssignDirection() {
         session_action: string;
         session_id: number | null;
       }>(`/api/v1/recognition/events/${eventId}/direction`, { direction }),
+    onSuccess: () => qc.invalidateQueries(),
+  });
+}
+
+// Оператор сверил номер по фото: спорное событие применяется к сессиям
+export function useConfirmEvent() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      eventId,
+      ...body
+    }: {
+      eventId: number;
+      plate_number: string;
+      direction?: "ENTRY" | "EXIT";
+    }) =>
+      api.post<{ id: number; session_action: string }>(
+        `/api/v1/recognition/events/${eventId}/confirm`,
+        body,
+      ),
     onSuccess: () => qc.invalidateQueries(),
   });
 }

@@ -11,7 +11,7 @@ import {
 } from "../api/hooks";
 import { PlateReadout } from "../components/PlateReadout";
 import { StatTile } from "../components/StatTile";
-import { formatDateTime } from "../lib/format";
+import { formatDateTime, toLocalInput } from "../lib/format";
 
 const LIST_META: Record<AccessListType, { label: string; cls: string; hint: string }> =
   {
@@ -72,7 +72,7 @@ export function AccessListsPage() {
       plate: en.plate,
       list_type: en.list_type,
       gate_id: en.gate_id == null ? "" : String(en.gate_id),
-      valid_until: en.valid_until ? en.valid_until.slice(0, 16) : "",
+      valid_until: toLocalInput(en.valid_until),
       note: en.note ?? "",
     });
   };
@@ -85,7 +85,9 @@ export function AccessListsPage() {
       list_type: form.list_type,
       gate_id: form.gate_id ? Number(form.gate_id) : null,
       valid_until:
-        form.list_type === "yellow" && form.valid_until ? form.valid_until : null,
+        form.list_type === "yellow" && form.valid_until
+          ? new Date(form.valid_until).toISOString() // со сдвигом: бэкенд хранит UTC
+          : null,
       note: form.note.trim() || null,
     };
     const onError = (e2: unknown) =>

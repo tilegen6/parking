@@ -88,6 +88,8 @@ services:
       # Принудительно адресуем сервисы по именам docker-сети, что бы ни стояло в .env
       POSTGRES_HOST: postgres
       REDIS_HOST: redis
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY не задан в .env (openssl rand -hex 32)}
+      INGEST_TOKEN: ${INGEST_TOKEN:?INGEST_TOKEN не задан в .env (openssl rand -hex 32)}
       MINIO_ENDPOINT: minio:9000
     ports:
       - "8000:8000"
@@ -134,6 +136,7 @@ services:
     environment:
       CV_VERSION: ${CV_VERSION:-fastplate}
       CV_CONFIDENCE: ${CV_CONFIDENCE:-0.5}
+      INGEST_TOKEN: ${INGEST_TOKEN:?INGEST_TOKEN не задан в .env (openssl rand -hex 32)}
     ports:
       - "8090:8090"
     volumes:

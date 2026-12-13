@@ -144,6 +144,9 @@ CORS_ORIGINS=https://<domain>
 MINIO_PUBLIC_URL=https://<domain>/photos
 SECRET_KEY=<openssl rand -hex 32>
 JWT_SECRET_KEY=<openssl rand -hex 32>
+INGEST_TOKEN=<openssl rand -hex 32>
+DEFAULT_ADMIN_USERNAME=admin
+DEFAULT_ADMIN_PASSWORD=<от 8 символов, не admin>
 POSTGRES_PASSWORD=<длинный пароль>
 MINIO_ROOT_PASSWORD=<длинный пароль>
 GRAFANA_ADMIN_PASSWORD=<длинный пароль>
@@ -155,6 +158,9 @@ KASPI_AUTOPAY_ENABLED=false
 IMAGE_TAG=latest
 ```
 Закрыть доступ к файлу: `chmod 640 .env`.
+
+**Камеры:** события без `INGEST_TOKEN` получают 401. В настройках отправки событий
+камеры включите Basic Auth: логин любой, пароль — значение `INGEST_TOKEN`.
 
 ---
 
@@ -268,7 +274,8 @@ $COMPOSE ps
    (позже `PAYMENT_PROVIDER=kaspi`, `KASPI_AUTOPAY_ENABLED=true` + autopay-creds).
 3. `$COMPOSE up -d backend`. Убедиться, что исходящий 443 на `autopayments.kaspi.kz`
    открыт. Прогнать check/pay с тестового терминала Kaspi.
-   (Edge-nginx уже проставляет `X-Forwarded-For` — backend видит реальный IP Kaspi.)
+   (Edge-nginx дописывает `X-Forwarded-For`; backend верит ему только из сетей
+   `TRUSTED_PROXIES`. Если сеть Docker не из 172.16/12 и 192.168/16 — задайте свою.)
 
 ---
 

@@ -113,10 +113,25 @@ jobs:
             echo "backend/src has no Python yet — skipping mypy"
           fi
 
+      - name: Migrations on PostgreSQL
+        working-directory: backend
+        env:
+          POSTGRES_HOST: localhost
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: test_db
+          MINIO_ROOT_PASSWORD: ci-only-minio-password
+          JWT_SECRET_KEY: ci-only-jwt-signing-key-at-least-32-bytes
+        run: |
+          alembic upgrade head
+          alembic downgrade base
+          alembic upgrade head
+
       - name: Pytest
         working-directory: backend
         env:
           DATABASE_URL: postgresql://test:test@localhost:5432/test_db
+          TEST_POSTGRES_URL: postgresql+asyncpg://test:test@localhost:5432/test_db
           REDIS_URL: redis://localhost:6379/0
         run: |
           if find tests -name 'test_*.py' -print -quit 2>/dev/null | grep -q .; then

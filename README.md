@@ -48,7 +48,7 @@ cd parking
 Copy-Item .env.example .env
 ```
 
-В локальном `.env` задайте собственные `POSTGRES_PASSWORD`, `MINIO_ROOT_PASSWORD`, `GRAFANA_ADMIN_PASSWORD`, `JWT_SECRET_KEY`, `DEFAULT_ADMIN_PASSWORD`; добавьте `DEFAULT_ADMIN_USERNAME=admin`. Пароль Grafana нужно задать даже для базового запуска: Compose интерполирует обязательные переменные до применения профилей. Для учебного стенда оставьте `PAYMENT_PROVIDER=mock`, `KASPI_PROVIDER_ENABLED=false`, `KASPI_AUTOPAY_ENABLED=false`. Файл `.env` игнорируется Git. Реальные реквизиты, номера клиентов и фотографии в репозиторий не добавляйте. Производственное размещение требует отдельной проверки сети, доступа и настроек.
+В локальном `.env` задайте собственные `POSTGRES_PASSWORD`, `MINIO_ROOT_PASSWORD`, `GRAFANA_ADMIN_PASSWORD`, `JWT_SECRET_KEY` (от 32 символов), `INGEST_TOKEN` (общий секрет камер, CV и backend), `DEFAULT_ADMIN_PASSWORD`. Пароль Grafana нужно задать даже для базового запуска: Compose интерполирует обязательные переменные до применения профилей. Для учебного стенда оставьте `PAYMENT_PROVIDER=mock`, `KASPI_PROVIDER_ENABLED=false`, `KASPI_AUTOPAY_ENABLED=false`. Файл `.env` игнорируется Git. Реальные реквизиты, номера клиентов и фотографии в репозиторий не добавляйте. Производственное размещение требует отдельной проверки сети, доступа и настроек.
 
 ```powershell
 docker compose up -d --build

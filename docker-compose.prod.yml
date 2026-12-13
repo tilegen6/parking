@@ -12,7 +12,8 @@
 #   IMAGE_TAG — тег образов GHCR (напр. sha-<full-sha> из CI, либо latest)
 #   DOMAIN    — публичный домен (для сертификата и server_name)
 # Плюс прод-значения: APP_ENV=production, DEBUG=false, CORS_ORIGINS=https://<домен>,
-# SERVICE_URL=https://<домен>, реальные пароли (POSTGRES/MINIO/GRAFANA).
+# SERVICE_URL=https://<домен>, реальные пароли (POSTGRES/MINIO/GRAFANA),
+# секреты JWT_SECRET_KEY и INGEST_TOKEN, DEFAULT_ADMIN_PASSWORD (от 8 символов).
 
 x-logging: &default-logging
   driver: json-file
@@ -39,6 +40,8 @@ services:
     environment:
       APP_ENV: production
       DEBUG: "false"
+      # Снаружи доступен только edge-nginx: X-Forwarded-For верим лишь из сетей Docker
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.16.0.0/12,192.168.0.0/16}
 
   frontend:
     image: ghcr.io/tilegen6/smart-parking-frontend:${IMAGE_TAG:-latest}

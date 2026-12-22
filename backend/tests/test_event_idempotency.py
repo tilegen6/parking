@@ -1,4 +1,4 @@
-"""Повтор события с тем же eventId и решение по шлагбауму (T-04, T-05, T-06)."""
+"""Повтор события с тем же eventId и решение по шлагбауму (AT-11)."""
 
 from datetime import datetime, timedelta, timezone
 

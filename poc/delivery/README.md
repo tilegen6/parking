@@ -1,7 +1,7 @@
 # PoC: event delivery that survives faults
 
 Fixed before the measured runs. Links: risk R-01, ADR-001, ADR-002, requirements FR-09 and
-FR-10, criterion S6 of Assignment 1.
+FR-12, criterion S6 of Assignment 1.
 
 **Question.** If the backend stops, an answer is lost or the recognition service itself is
 killed, does each recognition event still end up stored exactly once, with the correct

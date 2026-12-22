@@ -1,0 +1,27 @@
+id,package,item,requirements,priority,acceptance,low,likely,high,depends_on,owner,week,state
+SP-01,Integrity,Concurrency tests for entry and event intake on PostgreSQL,"FR-02, NFR-03",Must,AT-03 passes in CI on PostgreSQL 16,1,2,4,,Nursultan,3,Done
+SP-02,Integrity,Endpoint and role matrix test; close the gaps it finds,FR-08,Must,AT-10 passes for 100% of endpoints that change data,3,5,9,,Nursultan,5,To do
+SP-03,Integrity,One table of 20 or more charge cases,FR-05,Must,AT-07 passes; amounts checked by a second member,2,3,5,,Nursultan,4,To do
+SP-04,Integrity,"Script the missing doubtful, repeat and missed-exit cases","FR-02, FR-03, FR-13",Must,AT-04 and AT-05 pass with at least 10 cases,2,4,7,,Tilegen,5,To do
+SP-05,Integrity,Close anonymous access to photos (ADR-003),NFR-08,Must,AT-22 passes; photos still open for the operator,4,6,10,SP-02,Nursultan,6,To do
+SP-06,Integrity,Delete photos and plate texts after the agreed period,NFR-09,Should,AT-23 passes,2,4,7,"SP-05, SP-12",Akylbek,6,To do
+SP-07,Integrity,"Security check: dependencies, headers, sign-in limits, intake abuse","FR-01, FR-08",Must,Findings listed; none of high severity left open,3,4,7,"SP-02, SP-05",Akylbek,8,To do
+SP-08,Delivery,Outbox on disk and event key,"FR-09, FR-12",Must,AT-11 and AT-15 pass,5,8,13,,Tilegen,3,Done
+SP-09,Delivery,"Delivery PoC with real faults, added to CI",FR-12,Must,AT-14 meets its criterion in every run,3,5,8,SP-08,Tilegen,3,Done
+SP-10,Delivery,Show waiting and rejected events; warn after 60 s,FR-10,Should,AT-12 passes,2,3,5,SP-08,Akylbek,5,To do
+SP-11,Delivery,Repeats from cameras that send events directly and have no key,FR-12,Should,"A repeated camera event is stored once, or the limit is documented with a test",2,3,6,SP-08,Nursultan,7,To do
+SP-12,Data,"Written permission, storage period and place agreed with the site and supervisor",NFR-04,Must,"AT-19: signed document, or a written refusal by 10 January",2,3,6,,Tilegen,4,To do
+SP-13,Data,Fallback: check the public Central Asian dataset for labels and licence,FR-14,Must,Number of usable Kazakhstani images known by 10 January,1,2,4,,Tilegen,4,To do
+SP-14,Data,"Record 350 passages: 50 for settings, 300 for the test, 75 or more at night",NFR-01,Must,Counts by light and camera; provenance sheet filled in,5,7,12,SP-12,Tilegen,6,To do
+SP-15,Data,"Label twice, settle differences, split by vehicle",NFR-01,Must,Agreement reported; no vehicle in both sets,6,8,12,SP-14,All,7,To do
+SP-16,Evaluation,Runner for B0 to B3 with fixed settings,FR-14,Must,AT-16 passes,4,7,11,,Tilegen,7,To do
+SP-17,Evaluation,Run B0 to B3 and analyse the errors,NFR-01,Must,AT-17: S3 to S5 reported with intervals and error list,4,6,9,"SP-15, SP-16",Tilegen,8,To do
+SP-18,Evaluation,Replay visits through the backend with B0 and B3,NFR-07,Must,AT-17: S10 reported with an interval,3,5,8,"SP-15, SP-16",Nursultan,8,To do
+SP-19,Operations,Clean installation by another member,NFR-06,Must,"AT-21: written log, core flow passes",2,3,6,SP-22,Akylbek,6,To do
+SP-20,Operations,Load test,NFR-02,Must,"AT-18 passes, or the limit is reported",2,3,5,,Akylbek,7,To do
+SP-21,Operations,Backup and restore exercise,NFR-05,Must,AT-20: written log within 60 min,2,4,7,SP-19,Akylbek,7,To do
+SP-22,Core flow,Thin flow from synthetic video to a closed session,"FR-01, FR-02, FR-05, FR-06, FR-09, FR-12",Must,AT-24 passes 12 of 12 steps,2,4,7,SP-08,Tilegen,3,Done
+SP-23,Core flow,"Core flow on recorded video with the trained OCR model, started with Docker Compose","FR-01, FR-11",Must,A reviewer follows one car from entry to exit in the browser,4,6,11,SP-22,"Tilegen, Akylbek",5,To do
+SP-24,Operator view,"Events, original text and reason on the session page",FR-04,Must,AT-06 passes for 20 of 20 sessions,3,5,8,SP-08,Nursultan,5,To do
+SP-25,Release,"Tagged release with CI, and review by a second member before each merge",NFR-06,Must,"Tag, passing CI and review comments linked",1,2,4,"SP-05, SP-23",Akylbek,6,To do
+SP-26,Release,"Documentation, demonstration and defence",NFR-06,Must,Complete package; each member has rehearsed the demonstration,7,10,15,"SP-17, SP-18, SP-21",All,9,To do

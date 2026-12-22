@@ -1,0 +1,110 @@
+{
+ "finished_utc": "2026-12-22T22:59:09+00:00",
+ "all_ok": true,
+ "steps": [
+  {
+   "step": "entry read from video",
+   "expected": "123ABC02",
+   "actual": "123ABC02",
+   "ok": true
+  },
+  {
+   "step": "entry decision",
+   "expected": [
+    "created",
+    "open"
+   ],
+   "actual": [
+    "created",
+    "open"
+   ],
+   "ok": true
+  },
+  {
+   "step": "active sessions after repeated readings",
+   "expected": 1,
+   "actual": 1,
+   "ok": true
+  },
+  {
+   "step": "doubtful plate decision",
+   "expected": [
+    "low_confidence",
+    "none"
+   ],
+   "actual": [
+    "low_confidence",
+    "none"
+   ],
+   "ok": true
+  },
+  {
+   "step": "active sessions after doubtful plate",
+   "expected": 1,
+   "actual": 1,
+   "ok": true
+  },
+  {
+   "step": "operator confirms the plate",
+   "expected": "created",
+   "actual": "created",
+   "ok": true
+  },
+  {
+   "step": "exit before payment",
+   "expected": [
+    "exit_denied_unpaid",
+    "deny"
+   ],
+   "actual": [
+    "exit_denied_unpaid",
+    "deny"
+   ],
+   "ok": true
+  },
+  {
+   "step": "amount due, KZT",
+   "expected": 500.0,
+   "actual": 500.0,
+   "ok": true
+  },
+  {
+   "step": "exit after payment",
+   "expected": [
+    "closed",
+    "open"
+   ],
+   "actual": [
+    "closed",
+    "open"
+   ],
+   "ok": true
+  },
+  {
+   "step": "session closed with the right amount",
+   "expected": [
+    "paid",
+    500.0,
+    500.0
+   ],
+   "actual": [
+    "paid",
+    500.0,
+    500.0
+   ],
+   "ok": true
+  },
+  {
+   "step": "every event of the car leads to its session",
+   "expected": 4,
+   "actual": 4,
+   "ok": true
+  },
+  {
+   "step": "events left in the outbox",
+   "expected": 0,
+   "actual": 0,
+   "ok": true
+  }
+ ]
+}

@@ -1,7 +1,8 @@
 """Check the planning data and build the report: report.md + data/*.csv -> report.pdf.
 
 usage: python docs/assignment-2/build.py [--check] [--commit SHA] [--mermaid FILE]
-                                         [--browser FILE] [--out FILE]
+                                         [--browser FILE] [--out FILE] [--week3]
+--week3 builds the Week 3 checkpoint: Sections 1 to 5, AI use and references.
 --check only validates links between requirements, items, tests and risks (no packages
 needed). Building needs `pip install markdown`, mermaid.min.js (npm package `mermaid`) and
 Chrome or Edge.
@@ -218,6 +219,11 @@ def build(args: argparse.Namespace, parts: dict[str, str]) -> None:
     import markdown
 
     text = (HERE / "report.md").read_text(encoding="utf-8")
+    if args.week3:
+        start, end = text.index("## 6. Architecture"), text.index("## 13. AI Use")
+        text = text[:start] + text[end:]
+        text = text.replace("Design\n", "Design. Week 3 checkpoint\n", 1)
+        text = text.replace("Section 9.4", "Section 9.4 of the full report")
     for key, value in {**parts, "commit": args.commit}.items():
         text = text.replace("{{" + key + "}}", value)
     assert "{{" not in text, "unknown placeholder"
@@ -266,6 +272,7 @@ def build(args: argparse.Namespace, parts: dict[str, str]) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--week3", action="store_true")
     parser.add_argument("--commit", default="local")
     parser.add_argument("--mermaid", type=Path)
     parser.add_argument("--browser")

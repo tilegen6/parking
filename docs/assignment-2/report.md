@@ -41,13 +41,13 @@ The values below are the current settings of the backend. The site can change th
 
 | ID | Rule |
 |---|---|
-| BR-01 | Repeated entry readings within 10 min of the first one move the start of the session to the last reading, so the driver does not pay for waiting outside. |
+| BR-01 | Repeated entry readings within 10 min of the first one move the start of the session to the last reading, so the driver does not pay for waiting outside. This stops once a debt is known. |
 | BR-02 | A plate has at most one active session at a gate. |
 | BR-03 | Charge = started hours after the free period × hourly price, up to a daily limit. |
 | BR-04 | Free list: no charge. Time-limited list: no charge until the stated time, then BR-03. Denied list: no entry, and the operator is alerted. |
 | BR-05 | Exit is allowed only when nothing is due. |
 | BR-06 | A reading is doubtful if its confidence is below 0.85, its format is unknown or ambiguous, its direction is unknown, or it differs by one character from an active plate. |
-| BR-07 | A new entry more than 60 min after the last sighting means that the exit was missed. The old session goes to review. |
+| BR-07 | A new entry more than 60 min after the last sighting means that the exit was missed. The old session goes to review, or stays unpaid if its debt is already known. |
 | BR-08 | An event that is repeated or older than 30 s changes the records but never opens the barrier. |
 | BR-09 | An exit earlier than its entry is a clock error and goes to review. |
 | BR-10 | An operator's correction is recorded with the user's name. The original OCR text is kept. |
@@ -539,11 +539,11 @@ A thin version of the critical workflow runs end to end: `poc/core_flow/run.py` 
 | Delivery through the outbox | Works; tested with faults | Warning for waiting events (SP-10) |
 | Session and barrier decision | Works on PostgreSQL | More scripted cases (SP-04) |
 | Doubtful plate to the operator | Works through the API | Check in the browser (SP-24) |
-| Charge and simulated payment | Works: 500 KZT due, repeat ignored, exit allowed after payment | Table of 20 cases (SP-03) |
+| Charge and simulated payment | Works: 500 KZT due, repeat ignored, exit allowed after payment | 27 cases pass; a second member checks the amounts (SP-03) |
 | Session history | Decision and reason are stored and returned by the API | Session page (SP-24) |
 | Start with Docker Compose | Files updated, **not run** | First start (SP-23) |
 
-**Automated checks on 23 December 2026, on the team's computer:** 227 backend tests, including 4 on PostgreSQL 16, and 149 recognition tests passed. Style and type checks passed. The PoC and the core flow were added to the CI workflow.
+**Automated checks on 23 December 2026, on the team's computer:** 254 backend tests, including 4 on PostgreSQL 16, and 149 recognition tests passed. Style and type checks passed. GitHub Actions repeated the checks on a clean machine for commit `9894599`, with the PoC (2 runs per case) and the core flow: [run 51200004614](https://github.com/tilegen6/parking/actions/runs/51200004614).
 
 **To reproduce:** commands are in `poc/delivery/README.md` and `poc/core_flow/README.md`. The first needs only Python 3.12 and PostgreSQL 16.
 

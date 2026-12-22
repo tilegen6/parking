@@ -10,7 +10,7 @@
 > что бы по критериям было 100/100
 > https://github.com/tilegen6/parking
 
-In English: "Do assignment 2 so that it gets 100/100 by the criteria." No other prompt set the content.
+In English: "Do assignment 2 so that it gets 100/100 by the criteria." Two later messages, "Отправить ветку" (send the branch) and "да / перепроверь и доделай все / чтобы по критериям было 100/100" (yes / recheck and finish everything / so that it gets 100/100 by the criteria), led to the pull request and the second check.
 
 **What the AI did**
 
@@ -23,14 +23,15 @@ In English: "Do assignment 2 so that it gets 100/100 by the criteria." No other 
 
 **What was checked by running it**
 
-- 227 backend tests (4 on PostgreSQL 16.2) and 149 recognition tests passed. Style and type checks passed.
+- 254 backend tests (4 on PostgreSQL 16.2) and 149 recognition tests passed. Style and type checks passed.
 - PoC: 60 runs, saved in `poc/delivery/results.json`. The criterion was committed in `04e9524`, the results in `2c2b4b6`.
 - Earlier trial runs were discarded because the Python environment was incomplete. They are not in the results.
+- Second check: the business rules were compared with the code. BR-01 and BR-07 were corrected, and the table of 27 charges (AT-07) was added.
 - Core flow: 12 of 12 steps, saved in `poc/core_flow/results.json`.
 
 **What was not checked**
 
-- Docker Compose was not started. GitHub Actions had not run on this branch when this entry was written.
+- Docker Compose was not started. GitHub Actions passed on this branch, but does not start the full stack.
 - Effort, probabilities, impacts and ADR scores are AI proposals. The team has to review them.
 - The full texts of the ISO standards and of ST RK 986 were not read. The legal reading needs the supervisor's confirmation.
 

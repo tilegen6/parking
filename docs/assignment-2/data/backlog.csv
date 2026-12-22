@@ -1,7 +1,7 @@
 id,package,item,requirements,priority,acceptance,low,likely,high,depends_on,owner,week,state
 SP-01,Integrity,Concurrency tests for entry and event intake on PostgreSQL,"FR-02, NFR-03",Must,AT-03 passes in CI on PostgreSQL 16,1,2,4,,Nursultan,3,Done
 SP-02,Integrity,Endpoint and role matrix test; close the gaps it finds,FR-08,Must,AT-10 passes for 100% of endpoints that change data,3,5,9,,Nursultan,5,To do
-SP-03,Integrity,One table of 20 or more charge cases,FR-05,Must,AT-07 passes; amounts checked by a second member,2,3,5,,Nursultan,4,To do
+SP-03,Integrity,One table of 20 or more charge cases,FR-05,Must,AT-07 passes; amounts checked by a second member,2,3,5,,Nursultan,4,In review
 SP-04,Integrity,"Script the missing doubtful, repeat and missed-exit cases","FR-02, FR-03, FR-13",Must,AT-04 and AT-05 pass with at least 10 cases,2,4,7,,Tilegen,5,To do
 SP-05,Integrity,Close anonymous access to photos (ADR-003),NFR-08,Must,AT-22 passes; photos still open for the operator,4,6,10,SP-02,Nursultan,6,To do
 SP-06,Integrity,Delete photos and plate texts after the agreed period,NFR-09,Should,AT-23 passes,2,4,7,"SP-05, SP-12",Akylbek,6,To do

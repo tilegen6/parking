@@ -3,7 +3,7 @@ FR-01,Must,"Accept a recognition event as JSON, XML or multipart only from a dev
 FR-02,Must,Keep at most one active session per plate and gate.,10 repeats in 30 s and 20 simultaneous entries each leave exactly 1 active session.,S1,Session rules,"AT-03, AT-04",Built
 FR-03,Must,Send a doubtful reading to the operator instead of acting on it (BR-06).,"No session, charge or barrier opening until an operator confirms the plate.",S12,Session rules,AT-05,Partly tested
 FR-04,Must,"Show the operator the history of a session: source events, original OCR text, decision and reason.",All of these can be opened for 20 of 20 sampled sessions.,S11,Operator interface,AT-06,API only
-FR-05,Must,Calculate the charge on the server from one tariff (BR-03).,At least 20 cases match amounts worked out by hand.,S2,Tariff and payment,AT-07,Partly tested
+FR-05,Must,Calculate the charge on the server from one tariff (BR-03).,At least 20 cases match amounts worked out by hand.,S2,Tariff and payment,AT-07,"Built, amounts in review"
 FR-06,Must,Take a simulated payment and count each confirmation once.,A repeated confirmation leaves the paid amount unchanged. Exit stays closed while any amount is due.,S2,Tariff and payment,AT-08,Built
 FR-07,Must,"Apply the free, time-limited and denied lists for each gate (BR-04).","Each list gives the charge and decision in BR-04, and every list change records who made it.",S2,Access lists,AT-09,Built
 FR-08,Must,Require the right role for every operation that changes data.,100% of such endpoints refuse a request with no role or the wrong role.,S7,Accounts and audit,"AT-02, AT-10",Partly tested

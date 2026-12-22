@@ -496,13 +496,13 @@ R-01 had the highest rating (20) and could be tested without site data. We asked
 
 ### 9.2 Results
 
-Each cell shows the lowest and highest value over 10 runs.
+Each cell shows the lowest and highest value over 10 runs. The results are from the second series, run after the correction described in 9.3. The first series (`2c2b4b6`) met the criterion too.
 
 | Fault | Design | Lost events (of 20) | Extra rows | Wrong visits (of 10) | Charged, KZT |
 |---|---|---|---|---|---|
 | Backend stopped | In memory | 0 | 0 | 0 to 10 | 0 to 13,500 |
 | Backend stopped | **Outbox** | **0** | **0** | **0** | **13,500** |
-| Answers lost | In memory | 0 | 20 | 1 to 2 | 13,500 |
+| Answers lost | In memory | 0 | 20 | 2 | 13,500 |
 | Answers lost | **Outbox** | **0** | **0** | **0** | **13,500** |
 | Sender killed too | In memory | 10 | 0 | 8 | 6,000 |
 | Sender killed too | **Outbox** | **0** | **0** | **0** | **13,500** |
@@ -511,9 +511,10 @@ Each cell shows the lowest and highest value over 10 runs.
 
 ### 9.3 Findings and decision
 
-1. **Losing events was not the only problem.** With the backend stopped, the old design kept all 20 events but still gave wrong visits in 5 of 10 runs. It had one queue per camera, so an exit could arrive before its entry. We had not expected this. It is why the outbox is shared.
-2. **A repeat can open a false session.** After lost answers, the visits that went wrong were at most two per run, which matches the two free visits: their session was already closed when the entry came again. This explanation comes from reading the code and from test AT-11.
-3. **The decision** is to adopt ADR-001 and ADR-002. S6 is met for events from our recognition service.
+1. **Losing events was not the only problem.** With the backend stopped, the old design kept all 20 events but still gave wrong visits in 6 of 10 runs. It had one queue per camera, so an exit could arrive before its entry. We had not expected this. It is why the outbox is shared.
+2. **A repeat can open a false session.** After lost answers, two visits went wrong in every run, which matches the two free visits: their session was already closed when the entry came again. This explanation comes from reading the code and from test AT-11.
+3. **The new code had a fault that the PoC did not measure.** On GitHub Actions the core flow failed once. The background sender had delivered an event first, so the camera thread lost the answer with the barrier decision. The event itself was stored correctly. We reproduced this in three tests, corrected it in `98d5275` and repeated all 60 runs. The core flow then passed 5 of 5 times.
+4. **The decision** is to adopt ADR-001 and ADR-002. S6 is met for events from our recognition service.
 
 **Limits.** The events were synthetic, on one computer. We did not test a power cut, a full disk or a real network. Cameras that send events directly have no key and are not covered (R-11).
 
@@ -543,7 +544,7 @@ A thin version of the critical workflow runs end to end: `poc/core_flow/run.py` 
 | Session history | Decision and reason are stored and returned by the API | Session page (SP-24) |
 | Start with Docker Compose | Files updated, **not run** | First start (SP-23) |
 
-**Automated checks on 23 December 2026, on the team's computer:** 254 backend tests, including 4 on PostgreSQL 16, and 149 recognition tests passed. Style and type checks passed. GitHub Actions repeated the checks on a clean machine for commit `9894599`, with the PoC (2 runs per case) and the core flow: [run 51200004614](https://github.com/tilegen6/parking/actions/runs/51200004614).
+**Automated checks on 23 December 2026, on the team's computer:** 254 backend tests, including 4 on PostgreSQL 16, and 152 recognition tests passed. Style and type checks passed. GitHub Actions repeats the checks on a clean machine, with the PoC (2 runs per case) and the core flow. The runs are listed in [pull request 4](https://github.com/tilegen6/parking/pull/4/checks).
 
 **To reproduce:** commands are in `poc/delivery/README.md` and `poc/core_flow/README.md`. The first needs only Python 3.12 and PostgreSQL 16.
 

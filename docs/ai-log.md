@@ -23,8 +23,9 @@ In English: "Do assignment 2 so that it gets 100/100 by the criteria." Two later
 
 **What was checked by running it**
 
-- 254 backend tests (4 on PostgreSQL 16.2) and 149 recognition tests passed. Style and type checks passed.
-- PoC: 60 runs, saved in `poc/delivery/results.json`. The criterion was committed in `04e9524`, the results in `2c2b4b6`.
+- 254 backend tests (4 on PostgreSQL 16.2) and 152 recognition tests passed. Style and type checks passed.
+- PoC: 60 runs, saved in `poc/delivery/results.json`. The criterion was committed in `04e9524`, the first results in `2c2b4b6`. All 60 runs were repeated after the correction below; the saved file (`cb6e5cc`) is from the second series.
+- GitHub Actions found a fault in the AI-written outbox: the camera thread could lose the barrier answer. It was corrected in `98d5275` with three tests.
 - Earlier trial runs were discarded because the Python environment was incomplete. They are not in the results.
 - Second check: the business rules were compared with the code. BR-01 and BR-07 were corrected, and the table of 27 charges (AT-07) was added.
 - Core flow: 12 of 12 steps, saved in `poc/core_flow/results.json`.

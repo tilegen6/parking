@@ -13,7 +13,7 @@ AT-11,FR-09,Repeated and late events,An event sent twice; an event 300 s old,"""
 AT-12,FR-10,Lost camera and waiting events,Camera address that does not answer; queue held for 60 s,Camera shown offline; queue warning raised,API,backend/tests/test_camera_api.py covers the camera,Partly passed
 AT-13,FR-11,Plate formats,"Valid, repairable, ambiguous and unknown strings",Correct status; original text kept,Unit,"cv/tests/test_kz_format.py, test_kz_integration.py","Passed, 23 Dec"
 AT-14,FR-12,Faults during delivery,"20 events; backend killed, answers lost, sender killed","0 lost, 0 extra, 10 of 10 visits correct","PoC, PostgreSQL 16",poc/delivery/results.json,"Passed, 23 Dec"
-AT-15,FR-12,Queue after a restart,5 waiting events; one event the backend rejects,Same order and keys after restart; the rejected one does not block,Unit,cv/tests/test_outbox.py,"Passed, 23 Dec"
+AT-15,FR-12,Queue after a restart,5 waiting events; one event the backend rejects; two senders at once,Same order and keys after restart; the rejected one does not block; every sender gets its answer,Unit,cv/tests/test_outbox.py,"Passed, 23 Dec"
 AT-16,FR-14,Repeatable evaluation,"The same 20 synthetic passages, run twice",Identical result files,Integration,To be written,"Planned, week 7"
 AT-17,"NFR-01, NFR-07",Quality on site data,"300 labelled test passages, 75 or more at night","Targets S3 to S5 and S10, with 95% intervals",Evaluation,Protocol in Section 5,"Planned, week 8"
 AT-18,NFR-02,Load,"5 requests/s for 10 min, 80% event intake and 20% reads",95th percentile at most 500 ms; no 5xx,Load,To be written,"Planned, week 7"

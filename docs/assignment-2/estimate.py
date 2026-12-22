@@ -1,4 +1,4 @@
-"""Effort, load and risk figures for Sections 4, 8 and 9 (standard library only).
+"""Effort, load and risk figures for Sections 4 and 11 (standard library only).
 
 usage: python docs/assignment-2/estimate.py
 """

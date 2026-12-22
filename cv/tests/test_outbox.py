@@ -1,6 +1,7 @@
 """Надёжная очередь событий: порядок, перезапуск, отказ (AT-15)."""
 
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import pytest
@@ -82,3 +83,49 @@ def test_rejected_event_is_kept_aside_and_does_not_block(backend, make):
     s.send({"n": 2})
     assert (s.pending, s.rejected) == (0, 1)
     assert [e["n"] for e in backend.got] == [2]
+
+
+def _another_thread_first(s, monkeypatch) -> None:
+    """Чужой поток успевает отправить событие между его записью и своей отправкой."""
+    original = s._drain
+
+    def drain(*args, **kwargs):  # noqa: ANN002, ANN003
+        original()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(s, "_drain", drain)
+
+
+def test_answer_is_returned_when_another_thread_sends_first(backend, make, monkeypatch):
+    backend.status = 201
+    s = make(retry=60)
+    _another_thread_first(s, monkeypatch)
+    assert s.send({"n": 1}) == {"ok": True}
+    assert [e["n"] for e in backend.got] == [1]
+
+
+def test_rejection_is_raised_when_another_thread_sends_first(
+    backend, make, monkeypatch
+):
+    backend.status = 201
+    s = make(retry=60)
+    _another_thread_first(s, monkeypatch)
+    with pytest.raises(httpx.HTTPStatusError):
+        s.send({"bad": True})
+    assert (s.pending, s.rejected) == (0, 1)
+
+
+def test_two_cameras_at_once_both_get_answers(backend, make, monkeypatch):
+    backend.status = 201
+    fast_post = backend.post
+
+    def slow_post(*args, **kwargs):  # noqa: ANN002, ANN003
+        time.sleep(0.05)
+        return fast_post(*args, **kwargs)
+
+    monkeypatch.setattr(sink_module.httpx, "post", slow_post)
+    s = make(retry=60)
+    with ThreadPoolExecutor(4) as pool:
+        answers = list(pool.map(lambda n: s.send({"n": n}), range(8)))
+    assert answers == [{"ok": True}] * 8
+    assert sorted(e["n"] for e in backend.got) == list(range(8))

@@ -48,10 +48,15 @@ class OutboxSink(BackendSink):
         self._db_lock = threading.Lock()
         self._send_lock = threading.Lock()
         self._stop = threading.Event()
+        # Событие может отправить и чужой поток (фоновый или другой камеры). Итог он
+        # кладёт сюда, иначе камера не узнает решение по шлагбауму.
+        self._results: dict[str, dict | Exception | None] = {}
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA synchronous=FULL")  # запись переживает и сбой питания
         self._db.execute(_SCHEMA)
+        # Есть недосланное после сбоя: новые события ждут фоновый поток
+        self._behind = self.pending > 0
         self._worker = threading.Thread(target=self._run, daemon=True)
         self._worker.start()
 
@@ -75,25 +80,30 @@ class OutboxSink(BackendSink):
 
     def send(self, backend_json: dict) -> dict:
         event = {"eventId": uuid.uuid4().hex, **backend_json}
-        waiting = self.pending
-        self._query(
-            "INSERT INTO outbox (event_id, payload) VALUES (?, ?)",
-            (event["eventId"], json.dumps(event, ensure_ascii=False)),
-        )
-        # Отсюда событие уже не потеряется. Если очередь пуста, отправляем сразу:
-        # шлагбаум ждёт ответа. Иначе дошлёт фоновый поток, а кадры не ждут.
-        reply = None if waiting else self._drain(event["eventId"], lock_timeout=2)
-        if reply is None:
+        event_id = event["eventId"]
+        self._results[event_id] = None
+        try:
+            self._query(
+                "INSERT INTO outbox (event_id, payload) VALUES (?, ?)",
+                (event_id, json.dumps(event, ensure_ascii=False)),
+            )
+            # Отсюда событие уже не потеряется. Без отставания отправляем сразу:
+            # шлагбаум ждёт ответа. Иначе дошлёт фоновый поток, а кадры не ждут.
+            if not self._behind:
+                self._drain(lock_timeout=2)
+            result = self._results[event_id]
+        finally:
+            del self._results[event_id]
+        if isinstance(result, Exception):
+            raise result
+        if result is None:
             raise RuntimeError(f"backend недоступен, событий в очереди: {self.pending}")
-        return reply
+        return result
 
-    def _drain(
-        self, wanted: str | None = None, lock_timeout: float = -1
-    ) -> dict | None:
-        """Отправить всё по порядку; вернуть ответ на событие `wanted`."""
-        reply = None
+    def _drain(self, lock_timeout: float = -1) -> None:
+        """Отправить всё, что ждёт, по порядку."""
         if not self._send_lock.acquire(timeout=lock_timeout):
-            return None
+            return
         try:
             while not self._stop.is_set():
                 rows = self._query(
@@ -101,10 +111,11 @@ class OutboxSink(BackendSink):
                     "WHERE state = 'pending' ORDER BY seq LIMIT 1"
                 )
                 if not rows:
+                    self._behind = False
                     break
                 seq, event_id, payload = rows[0]
                 try:
-                    answer = super().send(json.loads(payload))
+                    result: dict | Exception = super().send(json.loads(payload))
                 except Exception as exc:  # noqa: BLE001 — событие остаётся в очереди
                     rejected = BufferedBackendSink._is_rejected(exc)
                     self._query(
@@ -113,17 +124,16 @@ class OutboxSink(BackendSink):
                         (str(exc)[:500], "rejected" if rejected else "pending", seq),
                     )
                     if not rejected:
+                        self._behind = True
                         break
                     logger.error("backend отверг событие %s: %s", event_id, exc)
-                    if event_id == wanted:
-                        raise
-                    continue
-                self._query("DELETE FROM outbox WHERE seq = ?", (seq,))
-                if event_id == wanted:
-                    reply = answer
+                    result = exc
+                else:
+                    self._query("DELETE FROM outbox WHERE seq = ?", (seq,))
+                if event_id in self._results:
+                    self._results[event_id] = result
         finally:
             self._send_lock.release()
-        return reply
 
     def _run(self) -> None:
         # Первый проход сразу: досылаем то, что осталось от прошлого запуска

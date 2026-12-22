@@ -30,6 +30,7 @@ class ParsedEvent:
     photos: dict[str, tuple[bytes, str]] = field(default_factory=dict)
     plate_raw: str | None = None
     normalization_status: str | None = None
+    event_id: str | None = None
 
 
 def _strip_ns(tag: str) -> str:
@@ -163,6 +164,11 @@ def parse_json(data: dict[str, object]) -> ParsedEvent:
         if norm_status not in ("ok", "corrected", "ambiguous", "unknown_format"):
             raise ValueError("Invalid normalization status")
         event.normalization_status = str(norm_status)
+    event_id = pick("eventId")
+    if event_id is not None:
+        if not isinstance(event_id, str) or not 1 <= len(event_id) <= 64:
+            raise ValueError("Invalid event id")
+        event.event_id = event_id
 
     return event
 

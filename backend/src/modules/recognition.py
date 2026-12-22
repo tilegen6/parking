@@ -9,9 +9,11 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import ColumnElement, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src import hikvision
+from src.config import settings
 from src.core.timeutil import day_start, next_day_start
 from src.database import get_session
 from src.models import (
@@ -61,6 +63,52 @@ async def _mark_camera_alive(session: AsyncSession, camera_id: int) -> None:
         return
     camera.status = CameraStatus.ONLINE
     camera.last_seen_at = datetime.now(timezone.utc)
+
+
+_OPEN = {"created", "entry_restarted", "reentry_new_session", "closed"}
+_DENY = {"access_denied_red", "exit_denied_unpaid"}
+
+
+def _record_decision(
+    event: RecognitionEvent, result: session_service.SessionResult
+) -> None:
+    """Сохранить в событии действие и решение по шлагбауму (open / deny / none).
+
+    Открываем только по свежему событию: досланное после сбоя меняет учёт, но машины
+    у шлагбаума уже нет, и открывать его некому.
+    """
+    event.session_action = result.action
+    event.session_id = result.session_id
+    at = event.event_time
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=timezone.utc)
+    age = abs((datetime.now(timezone.utc) - at).total_seconds())
+    if result.action in _DENY:
+        event.barrier = "deny"
+    elif result.action in _OPEN and age <= settings.barrier_max_event_age_seconds:
+        event.barrier = "open"
+    else:
+        event.barrier = "none"
+
+
+async def _find_replayed(session: AsyncSession, event_id: str) -> dict[str, object]:
+    """Ответ на повтор уже учтённого события; пустой словарь — ключ новый."""
+    row = (
+        await session.execute(
+            select(RecognitionEvent).where(RecognitionEvent.event_id == event_id)
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        return {}
+    logger.info("Повтор события %s → запись #%s, без действий", event_id, row.id)
+    return {
+        "status": "replayed",
+        "id": row.id,
+        "plate_number": row.plate_number,
+        "session_action": row.session_action,
+        "session_id": row.session_id,
+        "barrier": "none",  # повтор никогда не открывает шлагбаум
+    }
 
 
 async def _read_event(request: Request) -> hikvision.ParsedEvent:
@@ -134,6 +182,11 @@ async def receive_anpr_event(
         event.camera_name,
     )
 
+    if event.event_id is not None:
+        replayed = await _find_replayed(session, event.event_id)
+        if replayed:
+            return replayed
+
     # Загрузка фото в MinIO
     vehicle_url = plate_url = None
     prefix = normalize_plate(event.plate_number) or "unknown"
@@ -172,12 +225,24 @@ async def receive_anpr_event(
         flag=EventFlag.LOW_CONFIDENCE
         if event.normalization_status not in (None, "ok", "corrected")
         else None,
+        event_id=event.event_id,
     )
-    session.add(record)
-    await session.flush()
+    try:
+        async with session.begin_nested():
+            session.add(record)
+    except IntegrityError:
+        # Тот же eventId одновременно записал параллельный запрос: уникальный индекс
+        # дождался его фиксации — отвечаем как на обычный повтор.
+        if event.event_id is None:
+            raise
+        replayed = await _find_replayed(session, event.event_id)
+        if not replayed:
+            raise
+        return replayed
 
     # Применить событие к парковочным сессиям (ENTRY/EXIT/дедуп/аномалии)
     result = await session_service.handle_recognition_event(session, record)
+    _record_decision(record, result)
 
     return {
         "status": "ok",
@@ -185,6 +250,7 @@ async def receive_anpr_event(
         "plate_number": record.plate_number,
         "session_action": result.action,
         "session_id": result.session_id,
+        "barrier": record.barrier,
     }
 
 
@@ -296,6 +362,7 @@ async def assign_event_direction(
     if event.flag != EventFlag.LOW_CONFIDENCE:
         event.flag = None
     result = await session_service.handle_recognition_event(session, event)
+    _record_decision(event, result)
     await record_audit(
         session,
         user,
@@ -345,6 +412,7 @@ async def confirm_event_plate(
     result = await session_service.handle_recognition_event(
         session, event, confirmed=True
     )
+    _record_decision(event, result)
     await record_audit(
         session,
         user,

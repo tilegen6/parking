@@ -279,6 +279,13 @@ class RecognitionEvent(Base):
     # Флаг аномалии (low_confidence / event_without_session) — для разбора в admin
     flag: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
 
+    # Ключ идемпотентности от источника (ADR-002). Уникален; NULL — камера без ключа
+    event_id: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
+    # Что решила система: действие с сессией и решение по шлагбауму — для разбора
+    session_action: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    session_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    barrier: Mapped[str | None] = mapped_column(String(8), nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

@@ -64,6 +64,9 @@ class Settings(BaseSettings):
     reentry_new_session_seconds: int = 3600
     # ТС-8: активная сессия старше этого срока помечается «зависшей» (stale)
     session_stale_after_hours: int = 24
+    # Событие старше этого срока — досланное после сбоя: учитываем, но шлагбаум
+    # по нему не открываем, машина давно уехала (BR-08)
+    barrier_max_event_age_seconds: int = 30
 
     # --- Auth / JWT ---
     # Секрет подписи JWT. Без значения по умолчанию: известный ключ = любой может

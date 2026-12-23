@@ -1,0 +1,25 @@
+id,requirements,scenario,input,expected,level,evidence,state
+AT-01,FR-01,Damaged and valid events,"Broken JSON, XML and multipart; missing plate; confidence out of range; three valid formats",400 and nothing stored; valid events stored with all fields,API,backend/tests/test_ingest_validation.py,"Passed, 23 Dec"
+AT-02,"FR-01, FR-08",Unknown sender,"Requests with no token, an empty token or a wrong token",401 on every closed route,API,backend/tests/test_audit_regressions.py,"Passed, 23 Dec"
+AT-03,"FR-02, NFR-03",Simultaneous entries,20 parallel entries of one plate; 20 parallel copies of one event,1 active session; 1 stored row for the copied event,PostgreSQL 16,backend/tests/test_postgres_races.py,"Passed, 23 Dec"
+AT-04,FR-02,Waiting car,10 readings of one plate within 30 s,1 active session; start moved to the last reading,Service,To be written; related cases in test_session_service.py,"Planned, week 5"
+AT-05,"FR-03, FR-13",Doubtful readings and missed exits,"At least 10 scripted cases: low confidence, unknown format, one-character difference, unknown direction, exit without entry, re-entry after 60 min",Every case reaches the operator; no guessed charge,Service,backend/tests/test_session_service.py covers 6 cases,Partly passed
+AT-06,FR-04,Session history,"20 sessions, including corrected and doubtful readings","Events, original text and reason open from the session page",Browser,To be written,"Planned, week 5"
+AT-07,FR-05,Charges worked out by hand,"At least 20 stays around the free period, hour edges, daily limit and lists",Equal amounts in 100% of cases,Table-driven,backend/tests/test_charge_table.py (27 cases); a second member still checks the amounts,"Passed, 23 Dec"
+AT-08,FR-06,Repeated payment confirmation,"The same confirmation sent twice, and 6 times in parallel",Paid amount rises once,"Service, PostgreSQL 16","backend/tests/test_payment_service.py, test_postgres_races.py","Passed, 23 Dec"
+AT-09,FR-07,Access lists,"Free, time-limited (valid and expired) and denied plates",Charge and decision as in BR-04; change recorded with user,"Service, API",backend/tests/test_access.py,"Passed, 23 Dec"
+AT-10,FR-08,Endpoint and role matrix,"Every endpoint that changes data, with each of 3 roles and none",Refused unless the matrix allows it,API,To be written; single cases exist,"Planned, week 5"
+AT-11,FR-09,Repeated and late events,An event sent twice; an event 300 s old,"""none"" instead of ""open""; session count unchanged",API,backend/tests/test_event_idempotency.py,"Passed, 23 Dec"
+AT-12,FR-10,Lost camera and waiting events,Camera address that does not answer; queue held for 60 s,Camera shown offline; queue warning raised,API,backend/tests/test_camera_api.py covers the camera,Partly passed
+AT-13,FR-11,Plate formats,"Valid, repairable, ambiguous and unknown strings",Correct status; original text kept,Unit,"cv/tests/test_kz_format.py, test_kz_integration.py","Passed, 23 Dec"
+AT-14,FR-12,Faults during delivery,"20 events; backend killed, answers lost, sender killed","0 lost, 0 extra, 10 of 10 visits correct","PoC, PostgreSQL 16",poc/delivery/results.json,"Passed, 23 Dec"
+AT-15,FR-12,Queue after a restart,5 waiting events; one event the backend rejects; two senders at once,Same order and keys after restart; the rejected one does not block; every sender gets its answer,Unit,cv/tests/test_outbox.py,"Passed, 23 Dec"
+AT-16,FR-14,Repeatable evaluation,"The same 20 synthetic passages, run twice",Identical result files,Integration,To be written,"Planned, week 7"
+AT-17,"NFR-01, NFR-07",Quality on site data,"300 labelled test passages, 75 or more at night","Targets S3 to S5 and S10, with 95% intervals",Evaluation,Protocol in Section 5,"Planned, week 8"
+AT-18,NFR-02,Load,"5 requests/s for 10 min, 80% event intake and 20% reads",95th percentile at most 500 ms; no 5xx,Load,To be written,"Planned, week 7"
+AT-19,NFR-04,Permission and storage place,Permission document; repository scan; storage location,Document signed before the first file; no plate photo found,Inspection,Checklist,"Planned, week 5"
+AT-20,NFR-05,Restore,"Backup with 100 events and photos, restored on another machine",Equal counts within 60 min,Exercise,Written log,"Planned, week 7"
+AT-21,NFR-06,Clean installation,"New machine, README only, done by another member",Core flow passes,Exercise,Written log,"Planned, week 6"
+AT-22,NFR-08,Photo without sign-in,Direct request to a photo address,401 or 403,API,To be written; today the photo opens,Fails today
+AT-23,NFR-09,End of storage time,Event and photo older than the agreed period,"Photo and plate text gone, amount kept",Integration,To be written,"Planned, week 6"
+AT-24,"FR-01 to FR-06, FR-09, FR-12",Core flow from entry to exit,Synthetic video of a normal and a doubtful plate,12 of 12 steps as expected,End to end,poc/core_flow/results.json,"Passed, 23 Dec"

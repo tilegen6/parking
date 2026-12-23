@@ -136,12 +136,15 @@ services:
     environment:
       CV_VERSION: ${CV_VERSION:-fastplate}
       CV_CONFIDENCE: ${CV_CONFIDENCE:-0.5}
+      CV_OUTBOX_PATH: /var/lib/cv-outbox/outbox.db
       INGEST_TOKEN: ${INGEST_TOKEN:?INGEST_TOKEN не задан в .env (openssl rand -hex 32)}
     ports:
       - "8090:8090"
     volumes:
       # Кэш ONNX-моделей (open-image-models + fast-plate-ocr) между перезапусками
       - cv_cache:/root/.cache
+      # Неотправленные события: переживают пересоздание контейнера (ADR-001)
+      - cv_outbox:/var/lib/cv-outbox
 
   # ═══════════════════════════════════════════════════════════════
   # ЛОГИРОВАНИЕ: Loki (хранилище) + Promtail (сбор) + Grafana (UI)
@@ -382,3 +385,5 @@ volumes:
   postgres_backups:
   # CV-сервис: кэш ONNX-моделей (open-image-models + fast-plate-ocr)
   cv_cache:
+  # CV-сервис: очередь неотправленных событий
+  cv_outbox:

@@ -1,0 +1,24 @@
+id,priority,requirement,acceptance,criterion,component,tests,status
+FR-01,Must,"Accept a recognition event as JSON, XML or multipart only from a device with the shared secret or a signed-in operator.","A valid event is stored once. A damaged event gets 400 and an unknown sender 401, and nothing is stored.",S7,Event intake,"AT-01, AT-02",Built
+FR-02,Must,Keep at most one active session per plate and gate.,10 repeats in 30 s and 20 simultaneous entries each leave exactly 1 active session.,S1,Session rules,"AT-03, AT-04",Built
+FR-03,Must,Send a doubtful reading to the operator instead of acting on it (BR-06).,"No session, charge or barrier opening until an operator confirms the plate.",S12,Session rules,AT-05,Partly tested
+FR-04,Must,"Show the operator the history of a session: source events, original OCR text, decision and reason.",All of these can be opened for 20 of 20 sampled sessions.,S11,Operator interface,AT-06,API only
+FR-05,Must,Calculate the charge on the server from one tariff (BR-03).,At least 20 cases match amounts worked out by hand.,S2,Tariff and payment,AT-07,"Built, amounts in review"
+FR-06,Must,Take a simulated payment and count each confirmation once.,A repeated confirmation leaves the paid amount unchanged. Exit stays closed while any amount is due.,S2,Tariff and payment,AT-08,Built
+FR-07,Must,"Apply the free, time-limited and denied lists for each gate (BR-04).","Each list gives the charge and decision in BR-04, and every list change records who made it.",S2,Access lists,AT-09,Built
+FR-08,Must,Require the right role for every operation that changes data.,100% of such endpoints refuse a request with no role or the wrong role.,S7,Accounts and audit,"AT-02, AT-10",Partly tested
+FR-09,Must,"Record a barrier decision (open, deny or none) for every event (BR-05, BR-08).","A repeated event, or one older than 30 s, never gives ""open"".",S6,Session rules,AT-11,Built
+FR-10,Should,Show whether each camera and the event queue are working.,"A lost camera, or an event waiting for over 60 s, is visible within 60 s.",S6,Operator interface,AT-12,Partly built
+FR-11,Must,Check plates against Kazakhstani formats and keep the original text.,Unknown and ambiguous formats go to the operator. The original text is never overwritten.,S4,Recognition service,AT-13,Built
+FR-12,Must,"Deliver every event produced by the recognition service after a failure, and count it once.","20 of 20 events stored, 0 extra rows and 0 second charges after a backend stop, a lost answer or a service crash.",S6,"Outbox, Event intake","AT-14, AT-15",Built
+FR-13,Must,Treat a new entry over 60 min after the last sighting as a missed exit (BR-07).,"The old session goes to review without a guessed charge, and a new one opens.",S12,Session rules,AT-05,Partly tested
+FR-14,Must,Replay labelled passages through B0 to B3 with fixed settings and save the result of each passage.,"Two runs on the same input give identical files, with model version and settings recorded.","S3 to S5, S10",Evaluation runner,AT-16,Not built
+NFR-01,Must,Recognition quality of B2 on site passages.,"Exact match at least 90%, false accepts at most 1% and not above B0, coverage at least 80%.","S3, S4, S5",Recognition service,AT-17,Not measured
+NFR-02,Must,Response time of the API.,95th percentile at most 500 ms at 5 requests/s for 10 min on 4 vCPU and 8 GB.,S8,Event intake,AT-18,Not measured
+NFR-03,Must,Integrity on the production database engine.,"Concurrency tests pass on PostgreSQL 16, not only on SQLite.",S1,Database,AT-03,Built
+NFR-04,Must,"Personal data: collect only with the site's written permission, and store it in Kazakhstan (PC-01, PC-02).",Signed permission exists before the first recording. No plate photo is in the repository or outside Kazakhstan.,"A1, 1.6",Photo storage,AT-19,Open
+NFR-05,Must,Recovery from backup.,"Restore on another machine within 60 min, with matching record counts.",S9,Deployment,AT-20,Not measured
+NFR-06,Must,Installation by someone other than the author.,A clean install from the README reaches the core flow with no undocumented step.,S9,Deployment,AT-21,Not measured
+NFR-07,Must,Effect on parking: wrong outcomes with B3 against B0.,"The share of visits with a wrong session or charge is lower for B3, with a 95% interval.",S10,Evaluation runner,AT-17,Not measured
+NFR-08,Must,Photos can be opened only by a signed-in user (PC-03).,A direct request without sign-in gets 401 or 403.,S7,Photo storage,AT-22,Not met
+NFR-09,Should,Limited storage time (PC-04).,"Photos and plate texts past the agreed period are gone after the daily job, while amounts remain.","A1, 1.6",Photo storage,AT-23,Not built

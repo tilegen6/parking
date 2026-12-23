@@ -1,0 +1,16 @@
+{
+  "tariff": {"name": "poc", "free_minutes": 15, "price_per_hour": 500, "daily_cap": 3000, "is_active": true},
+  "note": "charge_kzt is worked out by hand from the tariff: minutes after the first 15 are rounded up to whole hours, 500 KZT each, at most 3000 KZT a day.",
+  "visits": [
+    {"plate": "101AAA01", "stay_min": 10, "charge_kzt": 0},
+    {"plate": "202BBB02", "stay_min": 15, "charge_kzt": 0},
+    {"plate": "303CCC03", "stay_min": 16, "charge_kzt": 500},
+    {"plate": "404DDD04", "stay_min": 75, "charge_kzt": 500},
+    {"plate": "505EEE05", "stay_min": 76, "charge_kzt": 1000},
+    {"plate": "606FFF06", "stay_min": 130, "charge_kzt": 1000},
+    {"plate": "707GGG07", "stay_min": 200, "charge_kzt": 2000},
+    {"plate": "808HHH08", "stay_min": 314, "charge_kzt": 2500},
+    {"plate": "909KKK09", "stay_min": 376, "charge_kzt": 3000},
+    {"plate": "110MMM10", "stay_min": 600, "charge_kzt": 3000}
+  ]
+}

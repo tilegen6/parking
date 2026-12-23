@@ -255,6 +255,10 @@ class RecognitionEventOut(BaseModel):
     # Флаг аномалии (очередь ручной проверки): low_confidence / duplicate /
     # event_without_session / unknown_direction / possible_misread
     flag: str | None = None
+    # Причина решения: действие с сессией и решение по шлагбауму (open/deny/none)
+    session_action: str | None = None
+    session_id: int | None = None
+    barrier: str | None = None
     created_at: datetime
 
 

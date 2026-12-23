@@ -44,6 +44,8 @@ jobs:
           filters: |
             backend:
               - 'backend/**'
+              - 'poc/**'
+              - 'cv/recognizer/**'
               - '.github/workflows/ci-cd.yml'
             cv:
               - 'cv/**'
@@ -139,6 +141,16 @@ jobs:
           else
             echo "No backend tests yet — skipping"
           fi
+
+      - name: PoC — event delivery under faults and the core flow
+        env:
+          POSTGRES_HOST: localhost
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+        run: |
+          python poc/delivery/run_poc.py --runs 2 --check
+          python -m venv /tmp/cv && /tmp/cv/bin/pip install -q -r cv/requirements.txt
+          /tmp/cv/bin/python poc/core_flow/run.py --backend-python "$(which python)"
 
   # ─────────────────────────────────────────────
   # 2. CV SERVICE — интеграционная лаборатория ANPR

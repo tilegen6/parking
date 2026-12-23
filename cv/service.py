@@ -50,8 +50,9 @@ from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
 from recognizer.config import RecognizerConfig  # noqa: E402
+from recognizer.outbox import OutboxSink  # noqa: E402
 from recognizer.pipeline import Pipeline  # noqa: E402
-from recognizer.sink import BufferedBackendSink  # noqa: E402
+from recognizer.sink import BackendSink, BufferedBackendSink  # noqa: E402
 from recognizer.sources import DemoSource, StreamSource  # noqa: E402
 from recognizer.stream import StreamPipeline  # noqa: E402
 
@@ -59,6 +60,8 @@ from recognizer.stream import StreamPipeline  # noqa: E402
 # сервис `backend`; переопределяется только через env CV_BACKEND_URL: вместе с
 # событием уходит секрет INGEST_TOKEN, адрес не должен приходить из запроса.
 DEFAULT_BACKEND_URL = os.environ.get("CV_BACKEND_URL", "http://backend:8000")
+# Файл надёжной очереди событий (ADR-001). Пусто — прежняя очередь в памяти.
+OUTBOX_PATH = os.environ.get("CV_OUTBOX_PATH", "")
 
 # Лимиты загрузки (/recognize) — защита от DoS/decompression-bomb
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024  # 15 МБ на файл
@@ -263,6 +266,11 @@ class StreamManager:
         # Запуск/остановка целиком по одному: два одновременных старта одной
         # камеры иначе оставляли второй воркер работать без присмотра.
         self._control = threading.RLock()
+        # Одна очередь на все камеры: порядок «въезд раньше выезда» общий.
+        # Создаётся при старте сервиса — досылает события прошлого запуска.
+        self._outbox = (
+            OutboxSink(DEFAULT_BACKEND_URL, OUTBOX_PATH) if OUTBOX_PATH else None
+        )
 
     def _build(self, req: StreamStartReq, engine: str, detector: str):  # noqa: ANN202
         # Реюзаем модели кэшированного пайплайна пары, но свой cfg с direction
@@ -275,11 +283,8 @@ class StreamManager:
             camera_name=req.camera_name,
         )
         pipeline = Pipeline(cfg, detector=base.detector, ocr=base.ocr)
-        sinks = {
-            "json": [],
-            "annot": [],
-            "backend": [BufferedBackendSink(DEFAULT_BACKEND_URL)],
-        }
+        backend: BackendSink = self._outbox or BufferedBackendSink(DEFAULT_BACKEND_URL)
+        sinks: dict[str, list] = {"json": [], "annot": [], "backend": [backend]}
         sp = StreamPipeline(pipeline, cfg, sinks=sinks)
         source: DemoSource | StreamSource
         if req.url == "demo":
@@ -390,6 +395,12 @@ class StreamManager:
                     if h.thread is None or not h.thread.is_alive():
                         self._streams.pop(name, None)
 
+    def close(self) -> None:
+        """Остановить потоки и очередь (неотправленное остаётся на диске)."""
+        self.stop_all()
+        if self._outbox is not None:
+            self._outbox.close()
+
     def status(self, camera: str | None = None) -> dict:
         with self._lock:
             handles = (
@@ -473,7 +484,7 @@ def create_app(cfg: RecognizerConfig | None = None) -> FastAPI:
         try:
             yield
         finally:
-            stream_mgr.stop_all()
+            stream_mgr.close()
 
     app = FastAPI(title="Smart Parking CV Service", version="0.2.0", lifespan=lifespan)
     app.add_middleware(

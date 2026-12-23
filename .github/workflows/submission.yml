@@ -1,9 +1,9 @@
 name: Submission materials
 on:
   push:
-    paths: ['README.md', 'docs/pre-defense/**', 'scripts/*submission*.py', '.github/workflows/submission.yml']
+    paths: ['README.md', 'docs/pre-defense/**', 'docs/assignment-2/**', 'scripts/*submission*.py', '.github/workflows/submission.yml']
   pull_request:
-    paths: ['README.md', 'docs/pre-defense/**', 'scripts/*submission*.py', '.github/workflows/submission.yml']
+    paths: ['README.md', 'docs/pre-defense/**', 'docs/assignment-2/**', 'scripts/*submission*.py', '.github/workflows/submission.yml']
 permissions:
   contents: read
 jobs:
@@ -15,3 +15,4 @@ jobs:
         with:
           python-version: '3.12'
       - run: python scripts/check_submission.py all
+      - run: python docs/assignment-2/build.py --check

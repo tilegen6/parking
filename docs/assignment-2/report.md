@@ -74,7 +74,7 @@ The values below are the current settings of the backend. The site can change th
 
 ### 3.1 Product backlog
 
-Hours are a three-point estimate (low / likely / high). "Mean" is (low + 4 × likely + high) / 6. Items are ordered by week and then by priority. The same data is in `data/backlog.csv`, the import file for the task board.
+Hours are a three-point estimate (low / likely / high). "Mean" is (low + 4 × likely + high) / 6. Items are ordered by week and then by priority. The same data is in `data/backlog.csv`. On the task board, SP-01 to SP-26 are PARK-181 to PARK-206 in the same order, with owner, priority and state.
 
 {{backlog}}
 
